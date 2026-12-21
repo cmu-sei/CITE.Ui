@@ -182,6 +182,7 @@ export class HomeAppComponent implements OnDestroy, OnInit {
   private currentUserQuery = inject(CurrentUserQuery);
   private permissionDataService = inject(PermissionDataService);
   private settingsService = inject(ComnSettingsService);
+  private titleService = inject(Title);
   private authQuery = inject(ComnAuthQuery);
   private evaluationDataService = inject(EvaluationDataService);
   private evaluationQuery = inject(EvaluationQuery);
@@ -210,8 +211,11 @@ export class HomeAppComponent implements OnDestroy, OnInit {
     }
   }
   apiMessage = 'The API web service is not responding.';
+  appTitle = 'Set AppTitle in Settings';
   topbarTextBase = 'Set AppTopBarText in Settings';
   topbarText = 'blank';
+  // the evaluation the route asks for, which names the top bar once it loads
+  private routeEvaluationId = '';
   section = Section;
   selectedSection = Section.dashboard;
   loggedInUser$ = this.currentUserQuery.select();
@@ -270,11 +274,8 @@ export class HomeAppComponent implements OnDestroy, OnInit {
   private evaluationIdsWithUsers = new Set<string>();
 
   constructor() {
-    const titleService = inject(Title);
-
-    const appTitle =
-      this.settingsService.settings.AppTitle || 'Set AppTitle in Settings';
-    titleService.setTitle(appTitle);
+    this.appTitle = this.settingsService.settings.AppTitle || this.appTitle;
+    this.titleService.setTitle(this.appTitle);
     this.topbarTextBase =
       this.settingsService.settings.AppTopBarText || this.topbarTextBase;
     this.topbarText = this.topbarTextBase;
@@ -380,6 +381,7 @@ export class HomeAppComponent implements OnDestroy, OnInit {
     (this.evaluationQuery.selectActive() as Observable<Evaluation>)
       .pipe(takeUntil(this.unsubscribe$))
       .subscribe((active) => {
+        this.setTopbarText(active);
         if (active && active.id !== this.selectedEvaluationId) {
           this.selectedEvaluationId = active.id;
           this.loadEvaluationData();
@@ -399,10 +401,15 @@ export class HomeAppComponent implements OnDestroy, OnInit {
       .subscribe((params) => {
         // get and set the evaluation
         const evaluationId = params.get('evaluation');
+        this.routeEvaluationId = evaluationId ?? '';
+        // until this evaluation loads, the top bar must not keep the name of the one open before it
+        this.setTopbarText(this.evaluationQuery.getEntity(evaluationId));
         if (evaluationId) {
           this.evaluationDataService.setActive(evaluationId);
           this.uiDataService.setEvaluation(evaluationId);
         } else {
+          // the evaluation's sections name the browser tab, so the list names it again
+          this.titleService.setTitle(this.appTitle);
           this.evaluationDataService.setActive('');
           this.selectedEvaluationId = '';
           // opening an evaluation again loads its team data again
@@ -724,6 +731,19 @@ export class HomeAppComponent implements OnDestroy, OnInit {
     return this.sortedMoveList.length > 0
       ? this.sortedMoveList[this.sortedMoveList.length - 1].moveNumber
       : +this.currentMoveNumber;
+  }
+
+  // An open evaluation names the top bar, as Blueprint does for an open MSEL; otherwise it shows AppTopBarText.
+  setTopbarText(evaluation: Evaluation | undefined) {
+    if (
+      this.routeEvaluationId &&
+      evaluation?.id === this.routeEvaluationId &&
+      evaluation.description
+    ) {
+      this.topbarText = this.appTitle + ' - ' + evaluation.description;
+    } else {
+      this.topbarText = this.topbarTextBase;
+    }
   }
 
   setTeams(teams: Team[]) {

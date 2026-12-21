@@ -15,10 +15,14 @@
   text-align: right;
   margin-right: 10px;
 }
+// The title can carry a long evaluation name, which is cut short rather than pushing the user menu off the bar.
 .view-text {
   font-size: 110%;
   margin-left: 50px;
   margin-right: 40px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .no-sidenav {
   height: 32px;
