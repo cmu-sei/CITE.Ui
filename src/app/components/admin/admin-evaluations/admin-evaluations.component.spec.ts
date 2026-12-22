@@ -337,26 +337,24 @@ describe('AdminEvaluationsComponent', () => {
     });
 
     /**
-     * Verifies: the Memberships panel renders only for a user who can manage that evaluation.
+     * Verifies: the Memberships panel renders for anyone who can see the evaluation; the panel itself decides who can change it.
      * Interacts with: the expanded detail row, the memberships child stub.
      * Data: per row, one evaluation claim on e1.
      */
     it.each([
-      { permission: EvaluationPermission.ManageEvaluation, shown: 'e1' },
-      { permission: EvaluationPermission.EditEvaluation, shown: undefined },
-    ])(
-      'shows the memberships panel only with ManageEvaluation: $permission',
-      async ({ permission, shown }) => {
-        const { child, expand } = await renderEvaluations(
-          onEvaluation('e1', permission),
-        );
-        await expand('Exercise A');
+      EvaluationPermission.ManageEvaluation,
+      EvaluationPermission.EditEvaluation,
+      EvaluationPermission.ViewEvaluation,
+    ])('shows the memberships panel with %s', async (permission) => {
+      const { child, expand } = await renderEvaluations(
+        onEvaluation('e1', permission),
+      );
+      await expand('Exercise A');
 
-        expect(child(EvaluationMembershipsStubComponent)?.evaluationId()).toBe(
-          shown,
-        );
-      },
-    );
+      expect(child(EvaluationMembershipsStubComponent)?.evaluationId()).toBe(
+        'e1',
+      );
+    });
   });
 
   describe('canEdit gate', () => {

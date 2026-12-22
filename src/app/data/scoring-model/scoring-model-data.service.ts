@@ -163,6 +163,14 @@ export class ScoringModelDataService {
       });
   }
 
+  /** Fetches one scoring model into the store without making it active; the caller subscribes. */
+  refreshById(id: string): Observable<ScoringModel> {
+    return this.scoringModelService.getScoringModel(id).pipe(
+      take(1),
+      tap((s) => this.scoringModelStore.upsert(s.id, { ...s })),
+    );
+  }
+
   unload() {
     this.scoringModelStore.set([]);
     this.setActive('');

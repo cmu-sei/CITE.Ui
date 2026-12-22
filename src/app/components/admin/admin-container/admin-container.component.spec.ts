@@ -309,12 +309,33 @@ describe('AdminContainerComponent', () => {
         evaluationClaims: claims,
       });
       expect(evaluationApi.getEvaluations).not.toHaveBeenCalled();
+      // the section's buttons wait too, so a new evaluation can't be lost to the list
+      expect(TestBed.inject(EvaluationQuery).getValue().loading).toBe(true);
 
       claims.next([]);
       expect(TestBed.inject(EvaluationQuery).hasEntity('e-all')).toBe(true);
 
       fixture.destroy();
       expect(TestBed.inject(EvaluationQuery).getAll()).toEqual([]);
+    });
+
+    /**
+     * Verifies: permissions that arrive after leaving the page don't load the evaluations.
+     * Interacts with: EvaluationPermissionsService.getMyEvaluationPermissions held open with a Subject, EvaluationService.getEvaluations stub.
+     * Data: system [CreateEvaluations].
+     * Why: the home page has loaded the user's own evaluations by then, and this list would replace them.
+     */
+    it('does not load the evaluations after leaving the page', async () => {
+      const claims = new Subject<EvaluationPermissionClaim[]>();
+      const { evaluationApi, fixture } = await renderAdminContainer({
+        system: [SystemPermission.CreateEvaluations],
+        evaluationClaims: claims,
+      });
+
+      fixture.destroy();
+      claims.next([]);
+
+      expect(evaluationApi.getEvaluations).not.toHaveBeenCalled();
     });
 
     /**

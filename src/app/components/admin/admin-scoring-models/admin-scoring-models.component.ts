@@ -26,6 +26,7 @@ import { PageEvent, MatPaginator } from '@angular/material/paginator';
 import { Sort, MatSort, MatSortHeader } from '@angular/material/sort';
 import {
   ScoringModel,
+  SystemPermission,
   ItemStatus,
   RightSideDisplay,
   User,
@@ -276,8 +277,15 @@ export class AdminScoringModelsComponent implements OnInit, OnDestroy {
         : (this.editScoringModel = { ...scoringModel });
   }
 
-  canEdit(id: string): boolean {
-    return this.permissionDataService.canEditScoringModel(id);
+  canEdit(scoringModel: ScoringModel): boolean {
+    return (
+      this.permissionDataService.canEditScoringModel(scoringModel.id) ||
+      // whoever edits every evaluation edits their scoring models too
+      (!!scoringModel.evaluationId &&
+        this.permissionDataService.hasPermission(
+          SystemPermission.EditEvaluations,
+        ))
+    );
   }
 
   canManage(id: string): boolean {

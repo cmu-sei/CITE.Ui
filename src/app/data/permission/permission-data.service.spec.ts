@@ -2,7 +2,8 @@
 // Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
 
 import { describe, it, expect, vi } from 'vitest';
-import { ErrorHandler, Provider } from '@angular/core';
+import { Provider } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import {
   defer,
@@ -33,6 +34,7 @@ import {
   permissionApiStubs,
   permissionDataProviders,
 } from '../../test-utils/mock-permission-data.service';
+import { SystemMessageService } from 'src/app/services/system-message/system-message.service';
 
 // The "my permissions" endpoints only, so each test builds the service itself
 // and decides whether to load.
@@ -73,6 +75,7 @@ async function createService(grants: PermissionGrants = {}) {
 function refreshingService(
   evaluationClaims: Observable<EvaluationPermissionClaim[]>,
   scoringModelClaims: Observable<ScoringModelPermissionClaim[]>,
+  providers: Provider[] = [],
 ): PermissionDataService {
   TestBed.configureTestingModule({
     providers: getDefaultProviders([
@@ -88,6 +91,7 @@ function refreshingService(
           getMyScoringModelPermissions: vi.fn(() => scoringModelClaims),
         } satisfies ApiStub<ScoringModelPermissionsService>,
       },
+      ...providers,
     ]),
   });
   return TestBed.inject(PermissionDataService);
@@ -205,23 +209,34 @@ describe('PermissionDataService', () => {
     });
 
     /**
-     * Verifies: emitAfterLoading() still emits the item when one load fails, reports the failure, and the other load's claims still arrive.
+     * Verifies: emitAfterLoading() still emits the item when one load fails, tells the user without the raw error, and the other load's claims still arrive.
      * Interacts with: the evaluation permission endpoint, which fails.
      * Data: the evaluation endpoint throws, the scoring model endpoint answers.
      */
     it('emitAfterLoading() emits the item and keeps the other claims when a load fails', () => {
-      const handleError = vi.fn();
-      TestBed.configureTestingModule({
-        providers: [{ provide: ErrorHandler, useValue: { handleError } }],
+      const displayMessage = vi.fn();
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const failure = new HttpErrorResponse({
+        status: 502,
+        url: 'https://api.example/permissions',
       });
       const service = refreshingService(
-        throwError(() => new Error('500')),
+        throwError(() => failure),
         of<ScoringModelPermissionClaim[]>([
           {
             scoringModelId: 'new',
             permissions: [ScoringModelPermission.EditScoringModel],
           },
         ]),
+        [
+          {
+            provide: SystemMessageService,
+            useValue: { displayMessage } satisfies Pick<
+              SystemMessageService,
+              'displayMessage'
+            >,
+          },
+        ],
       );
       const item = { id: 'new' };
 
@@ -235,7 +250,11 @@ describe('PermissionDataService', () => {
         ),
       ).toEqual([item]);
       expect(service.canEditScoringModel('new')).toBe(true);
-      expect(handleError).toHaveBeenCalledOnce();
+      expect(displayMessage).toHaveBeenCalledExactlyOnceWith(
+        'Some Details Not Loaded',
+        expect.stringMatching(/^Your change was saved(?!.*http)/i),
+      );
+      expect(logged).toHaveBeenCalledWith(failure);
     });
 
     /**

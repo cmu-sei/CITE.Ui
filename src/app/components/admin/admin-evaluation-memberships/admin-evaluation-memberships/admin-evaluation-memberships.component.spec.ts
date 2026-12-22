@@ -205,7 +205,7 @@ describe('AdminEvaluationMembershipsComponent', () => {
   describe('canEdit gate', () => {
     /**
      * Verifies: ManageEvaluation on the evaluation enables both lists.
-     * Interacts with: real PermissionDataService.canEditEvaluation, both list stubs' canEdit input.
+     * Interacts with: real PermissionDataService.canManageEvaluation, both list stubs' canEdit input.
      * Data: evaluation claim ManageEvaluation on e1.
      */
     it('allows editing with ManageEvaluation on the evaluation', async () => {
@@ -218,26 +218,25 @@ describe('AdminEvaluationMembershipsComponent', () => {
     });
 
     /**
-     * Verifies: EditEvaluation on the evaluation also enables both lists (current behavior).
-     * Interacts with: real PermissionDataService.canEditEvaluation, both list stubs' canEdit input.
+     * Verifies: EditEvaluation on the evaluation (a near miss) leaves both lists read-only, as the API needs Manage to change a membership.
+     * Interacts with: real PermissionDataService.canManageEvaluation, both list stubs' canEdit input.
      * Data: evaluation claim EditEvaluation on e1.
      */
-    it('allows editing with EditEvaluation on the evaluation', async () => {
+    it('denies editing with only EditEvaluation on the evaluation', async () => {
       const { members, nonMembers } = await renderMemberships(
         onEvaluation('e1', EvaluationPermission.EditEvaluation),
       );
 
-      // Current behavior; see agent-docs/ui-test-bugs/cite.ui.md.
-      expect(nonMembers().canEdit()).toBe(true);
-      expect(members().canEdit()).toBe(true);
+      expect(nonMembers().canEdit()).toBe(false);
+      expect(members().canEdit()).toBe(false);
     });
 
     /**
      * Verifies: View-level rights, or Manage on another evaluation (near misses), leave both lists read-only.
-     * Interacts with: real PermissionDataService.canEditEvaluation, both list stubs' canEdit input.
+     * Interacts with: real PermissionDataService.canManageEvaluation, both list stubs' canEdit input.
      * Data: system [ViewEvaluations], ViewEvaluation on e1, ManageEvaluation on e2.
      */
-    it('denies editing without an edit grant on the evaluation', async () => {
+    it('denies editing without a manage grant on the evaluation', async () => {
       const { members, nonMembers } = await renderMemberships({
         system: [SystemPermission.ViewEvaluations],
         evaluation: [

@@ -1,7 +1,7 @@
 // Copyright 2025 Carnegie Mellon University. All Rights Reserved.
 // Released under a MIT (SEI)-style license. See LICENSE.md in the scoringModel root for license information.
 
-import { ErrorHandler, Injectable, inject } from '@angular/core';
+import { Injectable, Injector, inject } from '@angular/core';
 import { defer, forkJoin, Observable, of } from 'rxjs';
 import { catchError, map, tap, take } from 'rxjs/operators';
 import {
@@ -17,6 +17,7 @@ import {
   TeamPermissionClaim,
   TeamPermissionsService,
 } from 'src/app/generated/cite.api';
+import { SystemMessageService } from 'src/app/services/system-message/system-message.service';
 
 @Injectable({
   providedIn: 'root',
@@ -29,7 +30,7 @@ export class PermissionDataService {
   );
   private teamPermissionService = inject(TeamPermissionsService);
 
-  private errorHandler = inject(ErrorHandler);
+  private injector = inject(Injector);
 
   private requestCount = 0;
   private storedRequest: Record<string, number> = {};
@@ -116,7 +117,14 @@ export class PermissionDataService {
       loads.map((load) =>
         load.pipe(
           catchError((error) => {
-            this.errorHandler.handleError(error);
+            console.error(error);
+            this.injector
+              .get(SystemMessageService)
+              .displayMessage(
+                'Some Details Not Loaded',
+                (item ? 'Your change was saved, but some' : 'Some') +
+                  ' of your permissions or details could not be loaded, so some buttons may be disabled. Reload the page to try again.',
+              );
             return of(undefined);
           }),
         ),

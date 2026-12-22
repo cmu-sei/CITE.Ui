@@ -18,6 +18,7 @@ import {
   EvaluationPermissionsService,
   EvaluationService,
   ItemStatus,
+  ScoringModel,
   ScoringModelPermission,
   ScoringModelPermissionClaim,
   ScoringModelPermissionsService,
@@ -26,6 +27,7 @@ import {
 } from '../../generated/cite.api';
 import { PermissionDataService } from '../permission/permission-data.service';
 import { ScoringModelQuery } from '../scoring-model/scoring-model.query';
+import { ScoringModelStore } from '../scoring-model/scoring-model.store';
 import { filter, map } from 'rxjs/operators';
 import { EvaluationDataService } from './evaluation-data.service';
 import { EvaluationQuery } from './evaluation.query';
@@ -67,6 +69,7 @@ function setup(
     // the claims arrive when this emits, or at once
     claimsAfter?: Observable<void>;
     scoringModelClaims?: ScoringModelPermissionClaim[];
+    scoringModel?: Observable<ScoringModel>;
   } = {},
 ) {
   const api = {
@@ -118,7 +121,9 @@ function setup(
       {
         provide: ScoringModelService,
         useValue: {
-          getScoringModels: vi.fn(() => of([{ id: 'sm-new' }])),
+          getScoringModel: vi.fn(
+            (id: string) => overrides.scoringModel ?? of({ id }),
+          ),
         } satisfies ApiStub<ScoringModelService>,
       },
       {
@@ -169,6 +174,32 @@ describe('EvaluationDataService', () => {
       expect(api.getMyEvaluations).toHaveBeenCalled();
       expect(api.getEvaluations).not.toHaveBeenCalled();
       expect(query.getAll().map((e) => e.id)).toEqual(['mine']);
+    });
+
+    /**
+     * Verifies: a list that arrives after loadMine() or unload() replaced it is ignored.
+     * Interacts with: EvaluationService.getEvaluations held open with a Subject, EvaluationQuery.
+     * Data: per row, what replaces the pending load() and the evaluations left in the store.
+     */
+    it.each<{
+      name: string;
+      replace: (service: EvaluationDataService) => void;
+      left: string[];
+    }>([
+      { name: 'loadMine()', replace: (s) => s.loadMine(), left: ['mine'] },
+      { name: 'unload()', replace: (s) => s.unload(), left: [] },
+    ])('$name replaces a load() still waiting', ({ replace, left }) => {
+      const all = new Subject<Evaluation[]>();
+      const { service, query } = setup({
+        api: { getEvaluations: vi.fn(() => all) },
+      });
+      service.load();
+
+      replace(service);
+      all.next([makeEvaluation({ id: 'late' })]);
+
+      expect(query.getAll().map((e) => e.id)).toEqual(left);
+      expect(query.getValue().loading).toBe(false);
     });
 
     /**
@@ -512,14 +543,18 @@ describe('EvaluationDataService', () => {
     {
       method: 'add()',
       api: () => ({
-        createEvaluation: vi.fn(() => of(makeEvaluation({ id: 'new' }))),
+        createEvaluation: vi.fn(() =>
+          of(makeEvaluation({ id: 'new', scoringModelId: 'sm-new' })),
+        ),
       }),
       run: (service) => service.add(makeEvaluation({ id: undefined })),
     },
     {
       method: 'copy()',
       api: () => ({
-        copyEvaluation: vi.fn(() => of(makeEvaluation({ id: 'new' }))),
+        copyEvaluation: vi.fn(() =>
+          of(makeEvaluation({ id: 'new', scoringModelId: 'sm-new' })),
+        ),
       }),
       run: (service) => service.copy('x1'),
     },
@@ -530,7 +565,7 @@ describe('EvaluationDataService', () => {
           of(
             new HttpResponse({
               status: 200,
-              body: makeEvaluation({ id: 'new' }),
+              body: makeEvaluation({ id: 'new', scoringModelId: 'sm-new' }),
             }),
           ),
         ),
@@ -540,9 +575,11 @@ describe('EvaluationDataService', () => {
     },
   ])('$method stores the item with its permissions loaded', ({ api, run }) => {
     const claims = new Subject<void>();
+    const scoringModel = new Subject<ScoringModel>();
     const { service, query } = setup({
       api: api(),
       claimsAfter: claims,
+      scoringModel,
       evaluationClaims: [
         {
           evaluationId: 'new',
@@ -556,6 +593,8 @@ describe('EvaluationDataService', () => {
         },
       ],
     });
+    TestBed.inject(ScoringModelStore).set([{ id: 'sm1' }]);
+    TestBed.inject(ScoringModelStore).setActive('sm1');
     const permissions = TestBed.inject(PermissionDataService);
     const couldManage = recordEmissions(
       query.selectAll().pipe(
@@ -570,14 +609,17 @@ describe('EvaluationDataService', () => {
     expect(permissions.canManageEvaluation('new')).toBe(false);
 
     run(service);
-    expect(query.hasEntity('new')).toBe(false);
     claims.next();
+    // the edit dialog copies the scoring models when it opens, so the new one has to be there
+    expect(query.hasEntity('new')).toBe(false);
+    scoringModel.next({ id: 'sm-new' });
 
     expect(couldManage[0]).toBe(true);
     expect(query.getValue().loading).toBe(false);
     expect(query.getEntity('new').dateCreated).toBeInstanceOf(Date);
-    // the edit dialog lists the new evaluation's own scoring model
-    expect(TestBed.inject(ScoringModelQuery).hasEntity('sm-new')).toBe(true);
+    const scoringModels = TestBed.inject(ScoringModelQuery);
+    expect(scoringModels.getAll().map((s) => s.id)).toEqual(['sm1', 'sm-new']);
+    expect(scoringModels.getActiveId()).toBe('sm1');
   });
 
   describe('SignalR entry points', () => {
