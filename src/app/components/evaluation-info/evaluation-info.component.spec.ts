@@ -6,7 +6,7 @@ import { Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, UrlTree } from '@angular/router';
 import { screen } from '@testing-library/angular';
-import { of, Subject } from 'rxjs';
+import { Subject } from 'rxjs';
 import userEvent from '@testing-library/user-event';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -16,7 +16,7 @@ import { CrucibleDialogService } from '@cmusei/crucible-common';
 import {
   Evaluation,
   EvaluationPermission,
-  EvaluationService,
+  ItemStatus,
   Move,
   SystemPermission,
   Team,
@@ -26,7 +26,6 @@ import { EvaluationStore } from '../../data/evaluation/evaluation.store';
 import { MoveStore } from '../../data/move/move.store';
 import { TeamStore } from '../../data/team/team.store';
 import { TeamMembershipDataService } from '../../data/team/team-membership-data.service';
-import { ApiStub } from '../../test-utils/api-stub';
 import { UserDataService } from '../../data/user/user-data.service';
 import { SystemMessageService } from '../../services/system-message/system-message.service';
 import { Section } from '../home-app/section';
@@ -48,8 +47,6 @@ async function renderEvaluationInfo(
     claims?: PermissionGrants;
     evaluation?: Partial<Evaluation>;
     moves?: Move[];
-    /** What the API answers when the evaluation is read again; the rendered evaluation by default. */
-    serverEvaluation?: Partial<Evaluation>;
     confirm?: boolean;
     showAdminButton?: boolean;
     selectedSection?: Section;
@@ -79,11 +76,6 @@ async function renderEvaluationInfo(
     },
   };
   const displayMessage = vi.fn();
-  const evaluationApi = {
-    getEvaluation: vi.fn(() =>
-      of({ ...evaluation, ...overrides.serverEvaluation }),
-    ),
-  } satisfies ApiStub<EvaluationService>;
   const nextEvaluationMove = vi.fn();
   const changeSection = vi.fn();
   const changeTeam = vi.fn();
@@ -106,7 +98,6 @@ async function renderEvaluationInfo(
     providers: [
       ...permissionDataProviders(overrides.claims ?? {}),
       evaluationStore,
-      { provide: EvaluationService, useValue: evaluationApi },
       TeamMembershipDataService,
       UserDataService,
       { provide: CrucibleDialogService, useValue: dialog },
@@ -443,6 +434,12 @@ describe('EvaluationInfoComponent', () => {
         },
       },
       {
+        change: 'the evaluation was completed',
+        apply: (store) => {
+          store.update('e1', { status: ItemStatus.Complete });
+        },
+      },
+      {
         change: 'advancing was turned off',
         apply: (store) => {
           store.update('e1', { showAdvanceButton: false });
@@ -481,22 +478,6 @@ describe('EvaluationInfoComponent', () => {
         );
       },
     );
-
-    /**
-     * Verifies: confirming advances nothing when the server's current move moved on and this browser was not told.
-     * Interacts with: EvaluationService.getEvaluation stub, real EvaluationDataService and EvaluationStore, SystemMessageService stub.
-     * Data: system ManageEvaluations; the page shows move 1, the server is on move 3.
-     */
-    it('does not advance when the server is on another move', async () => {
-      const { user, displayMessage, nextEvaluationMove } =
-        await renderEvaluationInfo({
-          claims: { system: [SystemPermission.ManageEvaluations] },
-          serverEvaluation: { currentMoveNumber: 3 },
-        });
-      await user.click(advanceButton());
-      expect(nextEvaluationMove).not.toHaveBeenCalled();
-      expect(displayMessage).toHaveBeenCalledOnce();
-    });
 
     /**
      * Verifies: cancelling the confirmation does not advance the move.

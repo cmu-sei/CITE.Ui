@@ -22,7 +22,7 @@ import { EvaluationQuery } from 'src/app/data/evaluation/evaluation.query';
 import { MoveQuery } from 'src/app/data/move/move.query';
 import { TeamQuery } from 'src/app/data/team/team.query';
 import { TeamMembershipDataService } from 'src/app/data/team/team-membership-data.service';
-import { filter, map, Observable, of, Subject, switchMap } from 'rxjs';
+import { Observable, Subject } from 'rxjs';
 import { Section } from 'src/app/components/home-app/section';
 import { takeUntil } from 'rxjs';
 import { UIDataService } from 'src/app/data/ui/ui-data.service';
@@ -229,39 +229,32 @@ export class EvaluationInfoComponent implements OnDestroy {
     if (nextMoveNumber === undefined) {
       return;
     }
-    // someone else can change or delete the evaluation or its moves while the dialog is open
-    const canStillAdvance = () =>
-      this.showAdvanceMoveButton &&
-      this.evaluationQuery.getActiveId() === evaluationId &&
-      +this.currentMoveNumber === fromMoveNumber &&
-      this.getNextMoveNumber() === nextMoveNumber;
     this.dialogService
       .confirm({
         title: 'Advance to the next Move?',
         message: 'Are you sure that you want to advance to the next move?',
       })
       .afterClosed()
-      .pipe(
-        filter((confirmed) => !!confirmed),
-        // a hub message can be missed, so check against the server's copy too
-        switchMap(() =>
-          canStillAdvance()
-            ? this.evaluationDataService
-                .refreshById(evaluationId)
-                .pipe(map(canStillAdvance))
-            : of(false),
-        ),
-        takeUntil(this.unsubscribe$),
-      )
-      .subscribe((canAdvance) => {
-        if (canAdvance) {
-          this.nextEvaluationMove.emit(nextMoveNumber);
-        } else {
+      .subscribe((confirmed) => {
+        if (!confirmed) {
+          return;
+        }
+        // someone else can change or delete the evaluation or its moves while this dialog is open
+        const active = this.evaluationQuery.getActive() as Evaluation;
+        if (
+          active?.id !== evaluationId ||
+          active.status === ItemStatus.Complete ||
+          !this.showAdvanceMoveButton ||
+          +this.currentMoveNumber !== fromMoveNumber ||
+          this.getNextMoveNumber() !== nextMoveNumber
+        ) {
           this.systemMessageService.displayMessage(
             'Move Not Advanced',
             'The evaluation or its moves changed while you were confirming, so nothing was advanced. Check the current move and try again.',
           );
+          return;
         }
+        this.nextEvaluationMove.emit(nextMoveNumber);
       });
   }
 
