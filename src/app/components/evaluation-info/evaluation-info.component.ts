@@ -22,7 +22,7 @@ import { EvaluationQuery } from 'src/app/data/evaluation/evaluation.query';
 import { MoveQuery } from 'src/app/data/move/move.query';
 import { TeamQuery } from 'src/app/data/team/team.query';
 import { TeamMembershipDataService } from 'src/app/data/team/team-membership-data.service';
-import { Observable, Subject } from 'rxjs';
+import { filter, map, Observable, of, Subject, switchMap } from 'rxjs';
 import { Section } from 'src/app/components/home-app/section';
 import { takeUntil } from 'rxjs';
 import { UIDataService } from 'src/app/data/ui/ui-data.service';
@@ -173,6 +173,13 @@ export class EvaluationInfoComponent implements OnDestroy {
       : +this.currentMoveNumber;
   }
 
+  // Move numbers can have gaps, so this is not always the current number plus one.
+  private getNextMoveNumber(): number | undefined {
+    return this.sortedMoveList().find(
+      (m) => +m.moveNumber > +this.currentMoveNumber,
+    )?.moveNumber;
+  }
+
   getMoveStyle() {
     return +this.displayedMoveNumber === +this.currentMoveNumber
       ? {}
@@ -218,35 +225,43 @@ export class EvaluationInfoComponent implements OnDestroy {
   advanceCurrentMove() {
     const evaluationId = this.selectedEvaluationId;
     const fromMoveNumber = +this.currentMoveNumber;
-    // move numbers can have gaps, so the next move is not always the current number plus one
-    const nextMove = this.sortedMoveList().find(
-      (m) => +m.moveNumber > fromMoveNumber,
-    );
-    if (!nextMove) {
+    const nextMoveNumber = this.getNextMoveNumber();
+    if (nextMoveNumber === undefined) {
       return;
     }
+    // someone else can change or delete the evaluation or its moves while the dialog is open
+    const canStillAdvance = () =>
+      this.showAdvanceMoveButton &&
+      this.evaluationQuery.getActiveId() === evaluationId &&
+      +this.currentMoveNumber === fromMoveNumber &&
+      this.getNextMoveNumber() === nextMoveNumber;
     this.dialogService
       .confirm({
         title: 'Advance to the next Move?',
         message: 'Are you sure that you want to advance to the next move?',
       })
       .afterClosed()
-      .subscribe((confirmed) => {
-        if (!confirmed) {
-          return;
-        }
-        // someone else can change the move while this dialog is open
-        if (
-          this.selectedEvaluationId !== evaluationId ||
-          +this.currentMoveNumber !== fromMoveNumber
-        ) {
+      .pipe(
+        filter((confirmed) => !!confirmed),
+        // a hub message can be missed, so check against the server's copy too
+        switchMap(() =>
+          canStillAdvance()
+            ? this.evaluationDataService
+                .refreshById(evaluationId)
+                .pipe(map(canStillAdvance))
+            : of(false),
+        ),
+        takeUntil(this.unsubscribe$),
+      )
+      .subscribe((canAdvance) => {
+        if (canAdvance) {
+          this.nextEvaluationMove.emit(nextMoveNumber);
+        } else {
           this.systemMessageService.displayMessage(
             'Move Not Advanced',
-            'The evaluation or its current move changed while you were confirming, so nothing was advanced. Check the current move and try again.',
+            'The evaluation or its moves changed while you were confirming, so nothing was advanced. Check the current move and try again.',
           );
-          return;
         }
-        this.nextEvaluationMove.emit(+nextMove.moveNumber);
       });
   }
 
