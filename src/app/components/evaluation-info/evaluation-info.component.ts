@@ -86,9 +86,6 @@ export class EvaluationInfoComponent implements OnDestroy {
   basePageUrl = location.origin + '/report/';
   private unsubscribe$ = new Subject();
   loggedInUserId = '';
-  isMinMoveNumber = true;
-  isCurrentMoveNumber = true;
-  showAdvanceMoveButton = false;
   evaluationShowAdvanceButton = false;
 
   constructor() {
@@ -107,19 +104,6 @@ export class EvaluationInfoComponent implements OnDestroy {
       .pipe(takeUntil(this.unsubscribe$))
       .subscribe((m) => {
         this.displayedMoveNumber = m ? m.moveNumber : this.displayedMoveNumber;
-        this.isMinMoveNumber =
-          this.sortedMoveList().length === 0
-            ? true
-            : +this.displayedMoveNumber ===
-              +this.sortedMoveList()[0].moveNumber;
-        this.isCurrentMoveNumber =
-          +this.displayedMoveNumber === +this.currentMoveNumber;
-        this.showAdvanceMoveButton =
-          this.evaluationShowAdvanceButton &&
-          this.canAdvanceMove &&
-          this.selectedEvaluationId &&
-          +this.displayedMoveNumber === +this.currentMoveNumber &&
-          +this.displayedMoveNumber < +this.getMaxMoveNumber();
       });
     // observe the active team
     (this.teamQuery.selectActive() as Observable<Team>)
@@ -149,6 +133,29 @@ export class EvaluationInfoComponent implements OnDestroy {
         );
       });
     this.selectedTeamId = this.uiDataService.getTeam(this.selectedEvaluationId);
+  }
+
+  // These are derived on read because the active move and the evaluation's current
+  // move arrive in separate store updates, in either order.
+  get isMinMoveNumber(): boolean {
+    const moves = this.sortedMoveList();
+    return (
+      moves.length === 0 || +this.displayedMoveNumber === +moves[0].moveNumber
+    );
+  }
+
+  get isCurrentMoveNumber(): boolean {
+    return +this.displayedMoveNumber === +this.currentMoveNumber;
+  }
+
+  get showAdvanceMoveButton(): boolean {
+    return (
+      this.evaluationShowAdvanceButton &&
+      this.canAdvanceMove &&
+      !!this.selectedEvaluationId &&
+      this.isCurrentMoveNumber &&
+      +this.displayedMoveNumber < +this.getMaxMoveNumber()
+    );
   }
 
   sortedMoveList() {
