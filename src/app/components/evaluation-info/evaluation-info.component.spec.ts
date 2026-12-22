@@ -58,6 +58,7 @@ async function renderEvaluationInfo(
   const evaluation: Evaluation = {
     id: 'e1',
     description: 'Ransomware exercise',
+    status: ItemStatus.Active,
     currentMoveNumber: 1,
     showAdvanceButton: true,
     ...overrides.evaluation,
