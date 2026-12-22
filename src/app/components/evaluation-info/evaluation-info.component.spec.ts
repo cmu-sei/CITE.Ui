@@ -6,6 +6,7 @@ import { Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, UrlTree } from '@angular/router';
 import { screen } from '@testing-library/angular';
+import { Subject } from 'rxjs';
 import userEvent from '@testing-library/user-event';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -25,6 +26,7 @@ import { MoveStore } from '../../data/move/move.store';
 import { TeamStore } from '../../data/team/team.store';
 import { TeamMembershipDataService } from '../../data/team/team-membership-data.service';
 import { UserDataService } from '../../data/user/user-data.service';
+import { SystemMessageService } from '../../services/system-message/system-message.service';
 import { Section } from '../home-app/section';
 import {
   PermissionGrants,
@@ -43,6 +45,7 @@ async function renderEvaluationInfo(
   overrides: {
     claims?: PermissionGrants;
     evaluation?: Partial<Evaluation>;
+    moves?: Move[];
     confirm?: boolean;
     showAdminButton?: boolean;
     selectedSection?: Section;
@@ -50,6 +53,7 @@ async function renderEvaluationInfo(
     teams?: Team[];
   } = {},
 ) {
+  const moves = overrides.moves ?? MOVES;
   const evaluation: Evaluation = {
     id: 'e1',
     description: 'Ransomware exercise',
@@ -70,6 +74,7 @@ async function renderEvaluationInfo(
       return store;
     },
   };
+  const displayMessage = vi.fn();
   const nextEvaluationMove = vi.fn();
   const changeSection = vi.fn();
   const changeTeam = vi.fn();
@@ -79,7 +84,7 @@ async function renderEvaluationInfo(
     imports: [MatButtonModule, MatIconModule, MatMenuModule, MatSelectModule],
     componentInputs: {
       evaluationList: [evaluation],
-      moveList: [...MOVES],
+      moveList: [...moves],
       teamList: overrides.teams ?? [],
       myTeamId: 't1',
       selectedSection: overrides.selectedSection ?? Section.dashboard,
@@ -95,6 +100,7 @@ async function renderEvaluationInfo(
       TeamMembershipDataService,
       UserDataService,
       { provide: CrucibleDialogService, useValue: dialog },
+      { provide: SystemMessageService, useValue: { displayMessage } },
     ],
   });
 
@@ -102,7 +108,7 @@ async function renderEvaluationInfo(
   // component exists; do the same so the move subscription sees the inputs
   // and the permission that the constructor already resolved.
   const moveStore = rendered.fixture.debugElement.injector.get(MoveStore);
-  moveStore.set(MOVES);
+  moveStore.set(moves);
   moveStore.setActive(`m${evaluation.currentMoveNumber}`);
   if (overrides.activeTeam) {
     // The team buttons render once a team is selected; the home page
@@ -117,6 +123,7 @@ async function renderEvaluationInfo(
   return {
     ...rendered,
     confirm,
+    displayMessage,
     nextEvaluationMove,
     changeSection,
     changeTeam,
@@ -240,11 +247,11 @@ describe('EvaluationInfoComponent', () => {
     );
 
     /**
-     * Verifies: after switching to an evaluation the user may not advance, the button is still offered.
+     * Verifies: after switching to an evaluation the user may not advance, the button is no longer offered.
      * Interacts with: real EvaluationStore/MoveStore after render, PermissionDataService.canAdvanceMove.
      * Data: ManageEvaluation on e1 only; the active evaluation switches to e2 and its current move is re-selected.
      */
-    it('keeps the previous evaluation’s Advance Move permission after switching', async () => {
+    it('checks the permission on the evaluation that was switched to', async () => {
       const { fixture } = await renderEvaluationInfo({
         claims: {
           evaluation: [
@@ -268,7 +275,7 @@ describe('EvaluationInfoComponent', () => {
       moveStore.setActive('m2');
       moveStore.setActive('m1');
       fixture.detectChanges();
-      expect(advanceButton()).toBeInTheDocument();
+      expect(advanceButton()).not.toBeInTheDocument();
     });
 
     /**
@@ -374,6 +381,70 @@ describe('EvaluationInfoComponent', () => {
       );
       expect(nextEvaluationMove).toHaveBeenCalledWith(2);
     });
+
+    /**
+     * Verifies: advancing goes to the next move that exists when move numbers have gaps.
+     * Interacts with: moveList input, nextEvaluationMove output.
+     * Data: system ManageEvaluations; moves 0, 5 and 10 with the evaluation on move 0.
+     */
+    it('advances to the next existing move when move numbers have gaps', async () => {
+      const { user, nextEvaluationMove } = await renderEvaluationInfo({
+        claims: { system: [SystemPermission.ManageEvaluations] },
+        evaluation: { currentMoveNumber: 0 },
+        moves: [
+          { id: 'm10', moveNumber: 10 },
+          { id: 'm0', moveNumber: 0 },
+          { id: 'm5', moveNumber: 5 },
+        ],
+      });
+      await user.click(advanceButton());
+      expect(nextEvaluationMove).toHaveBeenCalledExactlyOnceWith(5);
+    });
+
+    /**
+     * Verifies: confirming after the evaluation or its current move changed advances nothing and says so.
+     * Interacts with: CrucibleDialogService.confirm held open, real EvaluationStore, SystemMessageService stub.
+     * Data: system ManageEvaluations on move 1; while the dialog is open the evaluation goes to move 3, or e2 (also on move 1) is opened.
+     */
+    it.each([
+      {
+        change: 'the current move changed',
+        apply: (store: EvaluationStore) => {
+          store.update('e1', { currentMoveNumber: 3 });
+        },
+      },
+      {
+        change: 'another evaluation was opened',
+        apply: (store: EvaluationStore) => {
+          store.upsert('e2', { currentMoveNumber: 1, showAdvanceButton: true });
+          store.setActive('e2');
+        },
+      },
+    ])(
+      'does not advance when $change during confirmation',
+      async ({ apply }) => {
+        const { user, fixture, confirm, displayMessage, nextEvaluationMove } =
+          await renderEvaluationInfo({
+            claims: { system: [SystemPermission.ManageEvaluations] },
+          });
+        const answer = new Subject<boolean>();
+        confirm.mockReturnValue(
+          Object.assign(dialogRefStub<unknown, boolean>().dialogRef, {
+            afterClosed: () => answer.asObservable(),
+          }),
+        );
+        await user.click(advanceButton());
+
+        apply(fixture.debugElement.injector.get(EvaluationStore));
+        answer.next(true);
+
+        expect(nextEvaluationMove).not.toHaveBeenCalled();
+        expect(displayMessage).toHaveBeenCalledWith(
+          'Move Not Advanced',
+          expect.stringContaining('current move changed'),
+        );
+      },
+    );
 
     /**
      * Verifies: cancelling the confirmation does not advance the move.
