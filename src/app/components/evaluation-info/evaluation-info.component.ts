@@ -6,6 +6,7 @@ import {
   Component,
   Input,
   OnDestroy,
+  computed,
   inject,
   input,
   output,
@@ -66,6 +67,9 @@ export class EvaluationInfoComponent implements OnDestroy {
   readonly myTeamId = input<string>(undefined);
   readonly evaluationList = input<Evaluation[]>(undefined);
   readonly moveList = input<Move[]>(undefined);
+  readonly sortedMoveList = computed(() =>
+    [...(this.moveList() ?? [])].sort((a, b) => +a.moveNumber - +b.moveNumber),
+  );
   readonly scoresheetOnRight = input<boolean>(undefined);
   readonly noChanges = input<boolean>(undefined);
   @Input() selectedSection: Section;
@@ -86,9 +90,6 @@ export class EvaluationInfoComponent implements OnDestroy {
   basePageUrl = location.origin + '/report/';
   private unsubscribe$ = new Subject();
   loggedInUserId = '';
-  isMinMoveNumber = true;
-  isCurrentMoveNumber = true;
-  showAdvanceMoveButton = false;
   evaluationShowAdvanceButton = false;
 
   constructor() {
@@ -107,19 +108,6 @@ export class EvaluationInfoComponent implements OnDestroy {
       .pipe(takeUntil(this.unsubscribe$))
       .subscribe((m) => {
         this.displayedMoveNumber = m ? m.moveNumber : this.displayedMoveNumber;
-        this.isMinMoveNumber =
-          this.sortedMoveList().length === 0
-            ? true
-            : +this.displayedMoveNumber ===
-              +this.sortedMoveList()[0].moveNumber;
-        this.isCurrentMoveNumber =
-          +this.displayedMoveNumber === +this.currentMoveNumber;
-        this.showAdvanceMoveButton =
-          this.evaluationShowAdvanceButton &&
-          this.canAdvanceMove &&
-          this.selectedEvaluationId &&
-          +this.displayedMoveNumber === +this.currentMoveNumber &&
-          +this.displayedMoveNumber < +this.getMaxMoveNumber();
       });
     // observe the active team
     (this.teamQuery.selectActive() as Observable<Team>)
@@ -151,11 +139,28 @@ export class EvaluationInfoComponent implements OnDestroy {
     this.selectedTeamId = this.uiDataService.getTeam(this.selectedEvaluationId);
   }
 
-  sortedMoveList() {
-    const moveList = this.moveList();
-    return moveList
-      ? moveList.sort((a, b) => (+a.moveNumber < +b.moveNumber ? -1 : 1))
-      : [];
+  // These are derived on read because the active move and the evaluation's current
+  // move arrive in separate store updates, in either order.
+  get isMinMoveNumber(): boolean {
+    const moves = this.sortedMoveList();
+    return (
+      moves.length === 0 || +this.displayedMoveNumber === +moves[0].moveNumber
+    );
+  }
+
+  // False past the current move too: after a rollback the old move can stay displayed.
+  get canShowNextMove(): boolean {
+    return +this.displayedMoveNumber < +this.currentMoveNumber;
+  }
+
+  get showAdvanceMoveButton(): boolean {
+    return (
+      this.evaluationShowAdvanceButton &&
+      this.canAdvanceMove &&
+      !!this.selectedEvaluationId &&
+      +this.displayedMoveNumber === +this.currentMoveNumber &&
+      +this.displayedMoveNumber < +this.getMaxMoveNumber()
+    );
   }
 
   getMinMoveNumber() {

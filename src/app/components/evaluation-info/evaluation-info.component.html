@@ -23,7 +23,7 @@ project root for license information or contact permission@sei.cmu.edu for full 
       <button
         aria-label="Increment Displayed Move"
         mat-icon-button
-        [disabled]="isCurrentMoveNumber"
+        [disabled]="!canShowNextMove"
         (click)="incrementDisplayedMove()"
         title="Next Move"
       >
