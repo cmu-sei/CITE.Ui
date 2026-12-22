@@ -293,6 +293,22 @@ describe('EvaluationInfoComponent', () => {
     });
 
     /**
+     * Verifies: a closed evaluation offers no advance, even to a manager.
+     * Interacts with: Evaluation.status, real EvaluationStore.
+     * Data: system ManageEvaluations; one closed status per row.
+     */
+    it.each([ItemStatus.Complete, ItemStatus.Cancelled, ItemStatus.Archived])(
+      'hides Advance Move when the evaluation is %s',
+      async (status) => {
+        await renderEvaluationInfo({
+          claims: { system: [SystemPermission.ManageEvaluations] },
+          evaluation: { status },
+        });
+        expect(advanceButton()).not.toBeInTheDocument();
+      },
+    );
+
+    /**
      * Verifies: there is nothing to advance to from the last move.
      * Interacts with: getMaxMoveNumber() over the moveList input.
      * Data: system ManageEvaluations; evaluation on move 3 of 3.
@@ -433,12 +449,14 @@ describe('EvaluationInfoComponent', () => {
           store.remove('e1');
         },
       },
-      {
-        change: 'the evaluation was completed',
-        apply: (store) => {
-          store.update('e1', { status: ItemStatus.Complete });
-        },
-      },
+      ...[ItemStatus.Complete, ItemStatus.Cancelled, ItemStatus.Archived].map(
+        (status) => ({
+          change: `the evaluation became ${status}`,
+          apply: (store: EvaluationStore) => {
+            store.update('e1', { status });
+          },
+        }),
+      ),
       {
         change: 'advancing was turned off',
         apply: (store) => {
