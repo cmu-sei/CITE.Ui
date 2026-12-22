@@ -262,40 +262,24 @@ describe('AdminContainerComponent', () => {
 
   describe('data loading by permission', () => {
     /**
-     * Verifies: ViewEvaluations loads every evaluation into the store and hands them to the evaluations section.
-     * Interacts with: EvaluationService.getEvaluations stub, real EvaluationDataService/Store, AdminEvaluations stub input.
-     * Data: system [ViewEvaluations]; default section (Evaluations).
+     * Verifies: the evaluations the API returns to this user are loaded and handed to the evaluations section, whatever their system permissions, not only the ones where they are on a team.
+     * Interacts with: EvaluationService.getEvaluations / getMyEvaluations stubs, real EvaluationDataService/Store, AdminEvaluations stub input.
+     * Data: each endpoint answers with a different evaluation; one row can view every evaluation, the other can only create them; default section (Evaluations).
      */
-    it('loads all evaluations with ViewEvaluations', async () => {
+    it.each([
+      SystemPermission.ViewEvaluations,
+      SystemPermission.CreateEvaluations,
+    ])('loads the evaluations the user may see with %s', async (permission) => {
       const { evaluationApi, fixture } = await renderAdminContainer({
-        system: [SystemPermission.ViewEvaluations],
+        system: [permission],
       });
       await fixture.whenStable();
-      expect(evaluationApi.getEvaluations).toHaveBeenCalled();
       expect(evaluationApi.getMyEvaluations).not.toHaveBeenCalled();
       expect(
         evaluationsSection(fixture)
           .evaluationList()
           .map((e) => e.id),
       ).toEqual(['e-all']);
-    });
-
-    /**
-     * Verifies: without ViewEvaluations only the caller's own evaluations are loaded and handed to the evaluations section.
-     * Interacts with: EvaluationService.getMyEvaluations stub, real EvaluationDataService/Store, AdminEvaluations stub input.
-     * Data: system [CreateEvaluations]; default section (Evaluations).
-     */
-    it('loads only my evaluations without ViewEvaluations', async () => {
-      const { evaluationApi, fixture } = await renderAdminContainer({
-        system: [SystemPermission.CreateEvaluations],
-      });
-      await fixture.whenStable();
-      expect(evaluationApi.getEvaluations).not.toHaveBeenCalled();
-      expect(
-        evaluationsSection(fixture)
-          .evaluationList()
-          .map((e) => e.id),
-      ).toEqual(['e-mine']);
     });
 
     /**

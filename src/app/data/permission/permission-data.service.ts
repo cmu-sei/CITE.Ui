@@ -2,8 +2,8 @@
 // Released under a MIT (SEI)-style license. See LICENSE.md in the scoringModel root for license information.
 
 import { Injectable, inject } from '@angular/core';
-import { Observable } from 'rxjs';
-import { tap, take } from 'rxjs/operators';
+import { forkJoin, Observable, of } from 'rxjs';
+import { catchError, map, tap, take } from 'rxjs/operators';
 import {
   EvaluationPermission,
   EvaluationPermissionClaim,
@@ -98,6 +98,21 @@ export class PermissionDataService {
         take(1),
         tap((x) => (this._scoringModelPermissions = x)),
       );
+  }
+
+  /**
+   * Reloads the current user's evaluation and scoring model permissions, then emits the item.
+   * Creating an item gives its creator permissions on it, so the item's buttons
+   * need these before it is shown. A failed reload still emits the item.
+   */
+  refreshItemPermissions<T>(item: T): Observable<T> {
+    return forkJoin([
+      this.loadEvaluationPermissions(),
+      this.loadScoringModelPermissions(),
+    ]).pipe(
+      map(() => item),
+      catchError(() => of(item)),
+    );
   }
 
   loadTeamPermissions(): Observable<TeamPermissionClaim[]> {

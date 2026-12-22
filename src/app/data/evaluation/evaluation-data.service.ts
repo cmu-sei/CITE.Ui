@@ -14,9 +14,10 @@ import {
   ItemStatus,
   UpdateEvaluationRequest,
 } from 'src/app/generated/cite.api';
-import { map, take, tap } from 'rxjs/operators';
-import { BehaviorSubject, Observable, combineLatest, Subject } from 'rxjs';
+import { concatMap, map, switchMap, take, tap } from 'rxjs/operators';
+import { BehaviorSubject, Observable, combineLatest, of, Subject } from 'rxjs';
 import { HttpEventType, HttpResponse } from '@angular/common/http';
+import { PermissionDataService } from '../permission/permission-data.service';
 
 @Injectable({
   providedIn: 'root',
@@ -25,6 +26,7 @@ export class EvaluationDataService {
   private evaluationStore = inject(EvaluationStore);
   private evaluationQuery = inject(EvaluationQuery);
   private evaluationService = inject(EvaluationService);
+  private permissionDataService = inject(PermissionDataService);
   private router = inject(Router);
   private activatedRoute = inject(ActivatedRoute);
 
@@ -212,6 +214,7 @@ export class EvaluationDataService {
     this.evaluationService
       .createEvaluation(evaluation)
       .pipe(
+        switchMap((s) => this.permissionDataService.refreshItemPermissions(s)),
         tap(() => {
           this.evaluationStore.setLoading(false);
         }),
@@ -233,6 +236,7 @@ export class EvaluationDataService {
     this.evaluationService
       .copyEvaluation(id)
       .pipe(
+        switchMap((s) => this.permissionDataService.refreshItemPermissions(s)),
         tap(() => {
           this.evaluationStore.setLoading(false);
         }),
@@ -303,12 +307,19 @@ export class EvaluationDataService {
     return this.evaluationService.downloadJson(id);
   }
 
-  uploadJson(file: File, observe: any, reportProgress: boolean) {
+  uploadJson(file: File, observe: 'events', reportProgress: boolean) {
     this.evaluationStore.setLoading(true);
     this.evaluationService
       .uploadJsonFiles(file, observe, reportProgress)
+      .pipe(
+        concatMap((event) =>
+          event instanceof HttpResponse
+            ? this.permissionDataService.refreshItemPermissions(event)
+            : of(event),
+        ),
+      )
       .subscribe(
-        (event: any) => {
+        (event) => {
           if (event.type === HttpEventType.UploadProgress) {
             const uploadProgress = Math.round(
               (100 * event.loaded) / event.total,

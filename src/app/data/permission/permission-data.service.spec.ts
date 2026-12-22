@@ -1,14 +1,16 @@
 // Copyright 2026 Carnegie Mellon University. All Rights Reserved.
 // Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 import {
   EvaluationPermission,
+  EvaluationPermissionClaim,
   EvaluationPermissionsService,
   ScoringModelPermission,
+  ScoringModelPermissionClaim,
   ScoringModelPermissionsService,
   SystemPermission,
   SystemPermissionsService,
@@ -17,6 +19,8 @@ import {
 } from '../../generated/cite.api';
 import { PermissionDataService } from './permission-data.service';
 import { getDefaultProviders } from '../../test-utils/default-test-providers';
+import { ApiStub } from '../../test-utils/api-stub';
+import { recordEmissions } from '../../test-utils/record-emissions';
 import {
   PermissionGrants,
   permissionApiStubs,
@@ -56,6 +60,30 @@ async function createService(grants: PermissionGrants = {}) {
   await firstValueFrom(service.loadScoringModelPermissions());
   await firstValueFrom(service.loadTeamPermissions());
   return service;
+}
+
+// The real service over claim endpoints the test controls.
+function refreshingService(
+  evaluationClaims: Observable<EvaluationPermissionClaim[]>,
+  scoringModelClaims: Observable<ScoringModelPermissionClaim[]>,
+): PermissionDataService {
+  TestBed.configureTestingModule({
+    providers: getDefaultProviders([
+      {
+        provide: EvaluationPermissionsService,
+        useValue: {
+          getMyEvaluationPermissions: vi.fn(() => evaluationClaims),
+        } satisfies ApiStub<EvaluationPermissionsService>,
+      },
+      {
+        provide: ScoringModelPermissionsService,
+        useValue: {
+          getMyScoringModelPermissions: vi.fn(() => scoringModelClaims),
+        } satisfies ApiStub<ScoringModelPermissionsService>,
+      },
+    ]),
+  });
+  return TestBed.inject(PermissionDataService);
 }
 
 const ALL_SYSTEM = Object.values(SystemPermission);
@@ -136,6 +164,48 @@ describe('PermissionDataService', () => {
       const service = TestBed.inject(PermissionDataService);
       expect(service.canManageScoringModel('any')).toBe(true);
       expect(service.canSubmitTeamScore('t1')).toBe(true);
+    });
+
+    /**
+     * Verifies: refreshItemPermissions() emits the item only once both claim sets are reloaded, so its gates are already right.
+     * Interacts with: the evaluation and scoring model permission endpoints, held open with Subjects.
+     * Data: the evaluation claims grant EditEvaluation on the new item.
+     */
+    it('refreshItemPermissions() emits the item after both claim sets', () => {
+      const first = new Subject<EvaluationPermissionClaim[]>();
+      const second = new Subject<ScoringModelPermissionClaim[]>();
+      const service = refreshingService(first, second);
+      const item = { id: 'new' };
+      const emitted = recordEmissions(service.refreshItemPermissions(item));
+
+      first.next([
+        {
+          evaluationId: 'new',
+          permissions: [EvaluationPermission.EditEvaluation],
+        },
+      ]);
+      expect(emitted).toEqual([]);
+      second.next([]);
+
+      expect(emitted).toEqual([item]);
+      expect(service.canEditEvaluation('new')).toBe(true);
+    });
+
+    /**
+     * Verifies: refreshItemPermissions() still emits the item when a reload fails, so a created item is always shown.
+     * Interacts with: the evaluation permission endpoint, which fails.
+     * Data: the evaluation endpoint throws, the scoring model endpoint answers.
+     */
+    it('refreshItemPermissions() emits the item when a reload fails', () => {
+      const service = refreshingService(
+        throwError(() => new Error('500')),
+        of<ScoringModelPermissionClaim[]>([]),
+      );
+      const item = { id: 'new' };
+
+      expect(recordEmissions(service.refreshItemPermissions(item))).toEqual([
+        item,
+      ]);
     });
   });
 

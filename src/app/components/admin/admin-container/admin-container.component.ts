@@ -196,17 +196,13 @@ export class AdminContainerComponent implements OnDestroy, OnInit {
       this.canViewUsers = this.permissionDataService.hasPermission(
         SystemPermission.ViewUsers,
       );
-      // Load evaluations based on user permissions (must be inside load callback so permissions are available)
-      if (this.canViewEvaluations) {
-        this.evaluationDataService.load();
-      } else {
-        this.evaluationDataService.loadMine();
-      }
       // Only load users if user has permission
       if (this.canViewUsers) {
         this.userDataService.load().pipe(take(1)).subscribe();
       }
     });
+    // The API returns the evaluations this user may see.
+    this.evaluationDataService.load();
     this.permissionDataService.loadScoringModelPermissions().subscribe();
     this.permissionDataService.loadEvaluationPermissions().subscribe();
     this.signalRService

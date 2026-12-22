@@ -13,9 +13,16 @@ import { ActivatedRoute, Params, Router } from '@angular/router';
 import { firstValueFrom, of, Subject, throwError } from 'rxjs';
 import {
   Evaluation,
+  EvaluationPermission,
+  EvaluationPermissionClaim,
+  EvaluationPermissionsService,
   EvaluationService,
   ItemStatus,
+  ScoringModelPermissionsService,
+  SystemPermissionsService,
 } from '../../generated/cite.api';
+import { PermissionDataService } from '../permission/permission-data.service';
+import { filter, map } from 'rxjs/operators';
 import { EvaluationDataService } from './evaluation-data.service';
 import { EvaluationQuery } from './evaluation.query';
 import { EvaluationStore } from './evaluation.store';
@@ -48,7 +55,13 @@ function makeEvaluation(overrides: Partial<Evaluation> = {}): Evaluation {
   };
 }
 
-function setup(overrides: { api?: EvaluationApi; queryParams?: Params } = {}) {
+function setup(
+  overrides: {
+    api?: EvaluationApi;
+    queryParams?: Params;
+    evaluationClaims?: EvaluationPermissionClaim[];
+  } = {},
+) {
   const api = {
     getEvaluations: vi.fn(() => of([makeEvaluation()])),
     getMyEvaluations: vi.fn(() => of([makeEvaluation({ id: 'mine' })])),
@@ -75,6 +88,26 @@ function setup(overrides: { api?: EvaluationApi; queryParams?: Params } = {}) {
       { provide: Router, useValue: router },
       { provide: ActivatedRoute, useValue: route },
       EvaluationDataService,
+      {
+        provide: EvaluationPermissionsService,
+        useValue: {
+          getMyEvaluationPermissions: vi.fn(() =>
+            of(overrides.evaluationClaims ?? []),
+          ),
+        } satisfies ApiStub<EvaluationPermissionsService>,
+      },
+      {
+        provide: ScoringModelPermissionsService,
+        useValue: {
+          getMyScoringModelPermissions: vi.fn(() => of([])),
+        } satisfies ApiStub<ScoringModelPermissionsService>,
+      },
+      {
+        provide: SystemPermissionsService,
+        useValue: {
+          getMySystemPermissions: vi.fn(() => of([])),
+        } satisfies ApiStub<SystemPermissionsService>,
+      },
     ]),
   });
 
@@ -445,6 +478,70 @@ describe('EvaluationDataService', () => {
       expect(progress).toEqual([0]);
       expect(query.getValue().loading).toBe(false);
     });
+  });
+
+  /**
+   * Verifies: a created, copied or uploaded evaluation enters the store only once its creator's permissions are loaded, so its buttons are enabled at once.
+   * Interacts with: the EvaluationService endpoint of each row, the "my permissions" endpoints through the real PermissionDataService, EvaluationQuery.
+   * Data: the user holds no claims at first; the reload grants ManageEvaluation on the new item 'new'.
+   */
+  it.each<{
+    method: string;
+    api: () => ApiStub<EvaluationService>;
+    run: (service: EvaluationDataService) => void;
+  }>([
+    {
+      method: 'add()',
+      api: () => ({
+        createEvaluation: vi.fn(() => of(makeEvaluation({ id: 'new' }))),
+      }),
+      run: (service) => service.add(makeEvaluation({ id: undefined })),
+    },
+    {
+      method: 'copy()',
+      api: () => ({
+        copyEvaluation: vi.fn(() => of(makeEvaluation({ id: 'new' }))),
+      }),
+      run: (service) => service.copy('x1'),
+    },
+    {
+      method: 'uploadJson()',
+      api: () => ({
+        uploadJsonFiles: vi.fn(() =>
+          of(
+            new HttpResponse({
+              status: 200,
+              body: makeEvaluation({ id: 'new' }),
+            }),
+          ),
+        ),
+      }),
+      run: (service) =>
+        service.uploadJson(new File(['{}'], 'x.json'), 'events', true),
+    },
+  ])('$method stores the item with its permissions loaded', ({ api, run }) => {
+    const { service, query } = setup({
+      api: api(),
+      evaluationClaims: [
+        {
+          evaluationId: 'new',
+          permissions: [EvaluationPermission.ManageEvaluation],
+        },
+      ],
+    });
+    const permissions = TestBed.inject(PermissionDataService);
+    const couldManage = recordEmissions(
+      query.selectAll().pipe(
+        filter((items) => items.some((item) => item.id === 'new')),
+        map(() => permissions.canManageEvaluation('new')),
+      ),
+    );
+    expect(permissions.canManageEvaluation('new')).toBe(false);
+
+    run(service);
+
+    expect(couldManage[0]).toBe(true);
+    expect(query.getValue().loading).toBe(false);
   });
 
   describe('SignalR entry points', () => {
