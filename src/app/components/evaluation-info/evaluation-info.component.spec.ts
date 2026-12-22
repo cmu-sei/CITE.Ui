@@ -320,6 +320,28 @@ describe('EvaluationInfoComponent', () => {
     });
 
     /**
+     * Verifies: when the evaluation is moved back while a later move is displayed, neither the next move nor an advance is offered.
+     * Interacts with: real EvaluationStore updated without a change of active move.
+     * Data: system ManageEvaluations; move 2 of 3 displayed, the evaluation goes back from move 2 to move 1.
+     */
+    it('offers no way forward past the current move after a rollback', async () => {
+      const { fixture } = await renderEvaluationInfo({
+        claims: { system: [SystemPermission.ManageEvaluations] },
+        evaluation: { currentMoveNumber: 2 },
+      });
+      expect(advanceButton()).toBeEnabled();
+
+      fixture.debugElement.injector
+        .get(EvaluationStore)
+        .update('e1', { currentMoveNumber: 1 });
+      fixture.detectChanges();
+      expect(
+        screen.getByRole('button', { name: 'Increment Displayed Move' }),
+      ).toBeDisabled();
+      expect(advanceButton()).not.toBeInTheDocument();
+    });
+
+    /**
      * Verifies: clicking Advance Move asks for confirmation and, once confirmed, emits the next move number.
      * Interacts with: CrucibleDialogService.confirm stub, nextEvaluationMove output, user-event click.
      * Data: system ManageEvaluations on move 1; the dialog answers true.

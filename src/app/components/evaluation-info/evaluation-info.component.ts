@@ -148,8 +148,9 @@ export class EvaluationInfoComponent implements OnDestroy {
     );
   }
 
-  get isCurrentMoveNumber(): boolean {
-    return +this.displayedMoveNumber === +this.currentMoveNumber;
+  // False past the current move too: after a rollback the old move can stay displayed.
+  get canShowNextMove(): boolean {
+    return +this.displayedMoveNumber < +this.currentMoveNumber;
   }
 
   get showAdvanceMoveButton(): boolean {
@@ -157,7 +158,7 @@ export class EvaluationInfoComponent implements OnDestroy {
       this.evaluationShowAdvanceButton &&
       this.canAdvanceMove &&
       !!this.selectedEvaluationId &&
-      this.isCurrentMoveNumber &&
+      +this.displayedMoveNumber === +this.currentMoveNumber &&
       +this.displayedMoveNumber < +this.getMaxMoveNumber()
     );
   }
