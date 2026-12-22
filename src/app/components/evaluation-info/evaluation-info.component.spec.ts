@@ -320,6 +320,24 @@ describe('EvaluationInfoComponent', () => {
     });
 
     /**
+     * Verifies: while an earlier move is displayed the next move can be shown, but not advanced to.
+     * Interacts with: real MoveStore, the Increment Displayed Move button.
+     * Data: system ManageEvaluations; evaluation on move 2 of 3, move 1 displayed.
+     */
+    it('enables Increment Displayed Move while an earlier move is displayed', async () => {
+      const { fixture } = await renderEvaluationInfo({
+        claims: { system: [SystemPermission.ManageEvaluations] },
+        evaluation: { currentMoveNumber: 2 },
+      });
+      fixture.debugElement.injector.get(MoveStore).setActive('m1');
+      fixture.detectChanges();
+      expect(
+        screen.getByRole('button', { name: 'Increment Displayed Move' }),
+      ).toBeEnabled();
+      expect(advanceButton()).not.toBeInTheDocument();
+    });
+
+    /**
      * Verifies: when the evaluation is moved back while a later move is displayed, neither the next move nor an advance is offered.
      * Interacts with: real EvaluationStore updated without a change of active move.
      * Data: system ManageEvaluations; move 2 of 3 displayed, the evaluation goes back from move 2 to move 1.
