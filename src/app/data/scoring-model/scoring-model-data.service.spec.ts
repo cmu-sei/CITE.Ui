@@ -10,7 +10,7 @@ import {
   HttpResponse,
 } from '@angular/common/http';
 import { ActivatedRoute, Params, Router } from '@angular/router';
-import { firstValueFrom, of, throwError } from 'rxjs';
+import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 import {
   EvaluationPermissionsService,
   ItemStatus,
@@ -53,6 +53,8 @@ function setup(
     api?: ScoringModelApi;
     queryParams?: Params;
     scoringModelClaims?: ScoringModelPermissionClaim[];
+    // the claims arrive when this emits, or at once
+    claimsAfter?: Observable<void>;
   } = {},
 ) {
   const api = {
@@ -83,7 +85,9 @@ function setup(
         provide: ScoringModelPermissionsService,
         useValue: {
           getMyScoringModelPermissions: vi.fn(() =>
-            of(overrides.scoringModelClaims ?? []),
+            (overrides.claimsAfter ?? of(undefined)).pipe(
+              map(() => overrides.scoringModelClaims ?? []),
+            ),
           ),
         } satisfies ApiStub<ScoringModelPermissionsService>,
       },
@@ -392,8 +396,10 @@ describe('ScoringModelDataService', () => {
         service.uploadJson(new File(['{}'], 'x.json'), 'events', true),
     },
   ])('$method stores the item with its permissions loaded', ({ api, run }) => {
+    const claims = new Subject<void>();
     const { service, query } = setup({
       api: api(),
+      claimsAfter: claims,
       scoringModelClaims: [
         {
           scoringModelId: 'new',
@@ -411,6 +417,8 @@ describe('ScoringModelDataService', () => {
     expect(permissions.canManageScoringModel('new')).toBe(false);
 
     run(service);
+    expect(query.hasEntity('new')).toBe(false);
+    claims.next();
 
     expect(couldManage[0]).toBe(true);
     expect(query.getValue().loading).toBe(false);

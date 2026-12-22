@@ -10,7 +10,7 @@ import {
   HttpResponse,
 } from '@angular/common/http';
 import { ActivatedRoute, Params, Router } from '@angular/router';
-import { firstValueFrom, of, Subject, throwError } from 'rxjs';
+import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 import {
   Evaluation,
   EvaluationPermission,
@@ -64,6 +64,8 @@ function setup(
     api?: EvaluationApi;
     queryParams?: Params;
     evaluationClaims?: EvaluationPermissionClaim[];
+    // the claims arrive when this emits, or at once
+    claimsAfter?: Observable<void>;
     scoringModelClaims?: ScoringModelPermissionClaim[];
   } = {},
 ) {
@@ -97,7 +99,9 @@ function setup(
         provide: EvaluationPermissionsService,
         useValue: {
           getMyEvaluationPermissions: vi.fn(() =>
-            of(overrides.evaluationClaims ?? []),
+            (overrides.claimsAfter ?? of(undefined)).pipe(
+              map(() => overrides.evaluationClaims ?? []),
+            ),
           ),
         } satisfies ApiStub<EvaluationPermissionsService>,
       },
@@ -105,7 +109,9 @@ function setup(
         provide: ScoringModelPermissionsService,
         useValue: {
           getMyScoringModelPermissions: vi.fn(() =>
-            of(overrides.scoringModelClaims ?? []),
+            (overrides.claimsAfter ?? of(undefined)).pipe(
+              map(() => overrides.scoringModelClaims ?? []),
+            ),
           ),
         } satisfies ApiStub<ScoringModelPermissionsService>,
       },
@@ -533,8 +539,10 @@ describe('EvaluationDataService', () => {
         service.uploadJson(new File(['{}'], 'x.json'), 'events', true),
     },
   ])('$method stores the item with its permissions loaded', ({ api, run }) => {
+    const claims = new Subject<void>();
     const { service, query } = setup({
       api: api(),
+      claimsAfter: claims,
       evaluationClaims: [
         {
           evaluationId: 'new',
@@ -562,6 +570,8 @@ describe('EvaluationDataService', () => {
     expect(permissions.canManageEvaluation('new')).toBe(false);
 
     run(service);
+    expect(query.hasEntity('new')).toBe(false);
+    claims.next();
 
     expect(couldManage[0]).toBe(true);
     expect(query.getValue().loading).toBe(false);
