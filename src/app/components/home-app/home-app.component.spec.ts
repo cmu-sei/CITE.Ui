@@ -14,7 +14,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSortModule } from '@angular/material/sort';
 import { MatTableModule } from '@angular/material/table';
 import { ActivatedRoute } from '@angular/router';
-import { By } from '@angular/platform-browser';
+import { By, Title } from '@angular/platform-browser';
 import { screen, waitFor } from '@testing-library/angular';
 import { Subject, asyncScheduler, of, throwError } from 'rxjs';
 import {
@@ -252,7 +252,7 @@ async function renderHome(
       GalleryApiUrl: galleryApiUrl,
       GalleryUiUrl: '',
       AppTitle: 'CITE',
-      AppTopBarText: 'CITE',
+      AppTopBarText: 'CITE - Collaborative Incident Threat Evaluator',
       AppTopBarHexColor: '#C41230',
       AppTopBarHexTextColor: '#FFFFFF',
       XApiEnabled: false,
@@ -383,6 +383,120 @@ describe('HomeAppComponent', () => {
     ).toBeInTheDocument();
     expect(signalR.startConnection).toHaveBeenCalledOnce();
     expect(signalR.join).toHaveBeenCalledOnce();
+  });
+
+  describe('top bar title', () => {
+    const topbarTitle = (
+      fixture: Awaited<ReturnType<typeof renderHome>>['fixture'],
+    ) =>
+      (
+        fixture.debugElement.query(By.directive(TopbarStubComponent))
+          ?.componentInstance as TopbarStubComponent | undefined
+      )?.title();
+
+    /**
+     * Verifies: the evaluation list keeps AppTopBarText in the top bar.
+     * Interacts with: ComnSettingsService.settings (stub), TopbarStubComponent title input.
+     * Data: no evaluation in the route.
+     */
+    it('shows AppTopBarText on the evaluation list', async () => {
+      const { fixture } = await renderHome({});
+
+      expect(topbarTitle(fixture)).toBe(
+        'CITE - Collaborative Incident Threat Evaluator',
+      );
+    });
+
+    /**
+     * Verifies: an open evaluation's description is shown in the top bar after AppTitle.
+     * Interacts with: real EvaluationDataService/EvaluationQuery over EvaluationService.getMyEvaluations, TopbarStubComponent title input.
+     * Data: ?evaluation=e1; e1 is described as Ransomware exercise.
+     */
+    it('names the open evaluation', async () => {
+      const { fixture } = await renderHome({}, { evaluation: 'e1' });
+
+      expect(topbarTitle(fixture)).toBe('CITE - Ransomware exercise');
+    });
+
+    /**
+     * Verifies: a rename of the open evaluation (as a SignalR update writes it to the store) updates the top bar, and a cleared description falls back to AppTopBarText.
+     * Interacts with: real EvaluationStore and EvaluationQuery.selectActive, TopbarStubComponent title input.
+     * Data: ?evaluation=e1; e1 renamed to Night Drill, then to an empty description.
+     */
+    it('follows a rename of the open evaluation', async () => {
+      const { fixture } = await renderHome({}, { evaluation: 'e1' });
+      const store = TestBed.inject(EvaluationStore);
+
+      store.update('e1', { description: 'Night Drill' });
+      fixture.detectChanges();
+      expect(topbarTitle(fixture)).toBe('CITE - Night Drill');
+
+      store.update('e1', { description: '' });
+      fixture.detectChanges();
+      expect(topbarTitle(fixture)).toBe(
+        'CITE - Collaborative Incident Threat Evaluator',
+      );
+    });
+
+    /**
+     * Verifies: going back to the evaluation list puts AppTopBarText back in the top bar.
+     * Interacts with: the route subscription in ngOnInit, TopbarStubComponent title input.
+     * Data: ?evaluation=e1, then no query params.
+     */
+    it('restores AppTopBarText on leaving the evaluation', async () => {
+      const { fixture, setQueryParams } = await renderHome(
+        {},
+        { evaluation: 'e1' },
+      );
+      expect(topbarTitle(fixture)).toBe('CITE - Ransomware exercise');
+
+      setQueryParams({});
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(topbarTitle(fixture)).toBe(
+        'CITE - Collaborative Incident Threat Evaluator',
+      );
+    });
+
+    /**
+     * Verifies: going back to the evaluation list names the browser tab AppTitle again, after a section of the evaluation renamed it.
+     * Interacts with: the route subscription in ngOnInit, the real Title service.
+     * Data: ?evaluation=e1 with the tab named CITE Scoresheet, as ScoresheetComponent names it; then no query params.
+     */
+    it('names the browser tab AppTitle again on leaving the evaluation', async () => {
+      const { fixture, setQueryParams } = await renderHome(
+        {},
+        { evaluation: 'e1' },
+      );
+      const title = TestBed.inject(Title);
+      title.setTitle('CITE Scoresheet');
+
+      setQueryParams({});
+      await fixture.whenStable();
+
+      expect(title.getTitle()).toBe('CITE');
+    });
+
+    /**
+     * Verifies: switching to another evaluation does not keep the previous evaluation's name while the new one has not loaded.
+     * Interacts with: the route subscription in ngOnInit, EvaluationQuery.getEntity, TopbarStubComponent title input.
+     * Data: ?evaluation=e1, then ?evaluation=e2; the evaluation stubs only ever return e1, so e2 never loads.
+     */
+    it('drops the previous name while the next evaluation loads', async () => {
+      const { fixture, setQueryParams } = await renderHome(
+        {},
+        { evaluation: 'e1' },
+      );
+
+      setQueryParams({ evaluation: 'e2' });
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(topbarTitle(fixture)).toBe(
+        'CITE - Collaborative Incident Threat Evaluator',
+      );
+    });
   });
 
   /**
