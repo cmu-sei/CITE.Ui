@@ -101,18 +101,14 @@ export class PermissionDataService {
   }
 
   /**
-   * Reloads the current user's evaluation and scoring model permissions, then emits the item.
-   * Creating an item gives its creator permissions on it, so the item's buttons
-   * need these before it is shown. A failed reload still emits the item.
+   * Waits for the given permission loads, then emits the item. Creating an item
+   * gives its creator permissions on it, so the item's buttons need these before
+   * it is shown. A failed load doesn't hold back the item or the other loads.
    */
-  refreshItemPermissions<T>(item: T): Observable<T> {
-    return forkJoin([
-      this.loadEvaluationPermissions(),
-      this.loadScoringModelPermissions(),
-    ]).pipe(
-      map(() => item),
-      catchError(() => of(item)),
-    );
+  emitAfterLoading<T>(item: T, ...loads: Observable<unknown>[]): Observable<T> {
+    return forkJoin(
+      loads.map((load) => load.pipe(catchError(() => of(undefined)))),
+    ).pipe(map(() => item));
   }
 
   loadTeamPermissions(): Observable<TeamPermissionClaim[]> {

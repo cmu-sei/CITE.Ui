@@ -214,7 +214,13 @@ export class EvaluationDataService {
     this.evaluationService
       .createEvaluation(evaluation)
       .pipe(
-        switchMap((s) => this.permissionDataService.refreshItemPermissions(s)),
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadEvaluationPermissions(),
+            this.permissionDataService.loadScoringModelPermissions(),
+          ),
+        ),
         tap(() => {
           this.evaluationStore.setLoading(false);
         }),
@@ -236,7 +242,13 @@ export class EvaluationDataService {
     this.evaluationService
       .copyEvaluation(id)
       .pipe(
-        switchMap((s) => this.permissionDataService.refreshItemPermissions(s)),
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadEvaluationPermissions(),
+            this.permissionDataService.loadScoringModelPermissions(),
+          ),
+        ),
         tap(() => {
           this.evaluationStore.setLoading(false);
         }),
@@ -314,7 +326,11 @@ export class EvaluationDataService {
       .pipe(
         concatMap((event) =>
           event instanceof HttpResponse
-            ? this.permissionDataService.refreshItemPermissions(event)
+            ? this.permissionDataService.emitAfterLoading(
+                event,
+                this.permissionDataService.loadEvaluationPermissions(),
+                this.permissionDataService.loadScoringModelPermissions(),
+              )
             : of(event),
         ),
       )

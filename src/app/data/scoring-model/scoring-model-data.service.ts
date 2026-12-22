@@ -196,7 +196,12 @@ export class ScoringModelDataService {
         scoringCategories: [],
       } satisfies Required<CreateScoringModelRequest>)
       .pipe(
-        switchMap((s) => this.permissionDataService.refreshItemPermissions(s)),
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadScoringModelPermissions(),
+          ),
+        ),
         tap(() => {
           this.scoringModelStore.setLoading(false);
         }),
@@ -213,7 +218,12 @@ export class ScoringModelDataService {
     this.scoringModelService
       .copyScoringModel(id)
       .pipe(
-        switchMap((s) => this.permissionDataService.refreshItemPermissions(s)),
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadScoringModelPermissions(),
+          ),
+        ),
         tap(() => {
           this.scoringModelStore.setLoading(false);
         }),
@@ -285,7 +295,10 @@ export class ScoringModelDataService {
       .pipe(
         concatMap((event) =>
           event instanceof HttpResponse
-            ? this.permissionDataService.refreshItemPermissions(event)
+            ? this.permissionDataService.emitAfterLoading(
+                event,
+                this.permissionDataService.loadScoringModelPermissions(),
+              )
             : of(event),
         ),
       )
