@@ -18,6 +18,7 @@ import { concatMap, map, switchMap, take, tap } from 'rxjs/operators';
 import { BehaviorSubject, Observable, combineLatest, of, Subject } from 'rxjs';
 import { HttpEventType, HttpResponse } from '@angular/common/http';
 import { PermissionDataService } from '../permission/permission-data.service';
+import { ScoringModelDataService } from '../scoring-model/scoring-model-data.service';
 
 @Injectable({
   providedIn: 'root',
@@ -27,6 +28,7 @@ export class EvaluationDataService {
   private evaluationQuery = inject(EvaluationQuery);
   private evaluationService = inject(EvaluationService);
   private permissionDataService = inject(PermissionDataService);
+  private scoringModelDataService = inject(ScoringModelDataService);
   private router = inject(Router);
   private activatedRoute = inject(ActivatedRoute);
 
@@ -228,8 +230,7 @@ export class EvaluationDataService {
       )
       .subscribe(
         (s) => {
-          this.setAsDates(s);
-          this.evaluationStore.add(s);
+          this.storeCreated(s);
         },
         (error) => {
           this.evaluationStore.setLoading(false);
@@ -256,7 +257,7 @@ export class EvaluationDataService {
       )
       .subscribe(
         (s) => {
-          this.evaluationStore.add(s);
+          this.storeCreated(s);
         },
         (error) => {
           this.evaluationStore.setLoading(false);
@@ -345,8 +346,7 @@ export class EvaluationDataService {
             this.uploadProgress.next(0);
             this.evaluationStore.setLoading(false);
             if (event.status === 200) {
-              const evaluation = event.body;
-              this.evaluationStore.upsert(evaluation.id, evaluation);
+              this.storeCreated(event.body);
             }
           }
         },
@@ -355,6 +355,13 @@ export class EvaluationDataService {
           this.uploadProgress.next(0);
         },
       );
+  }
+
+  private storeCreated(evaluation: Evaluation) {
+    this.setAsDates(evaluation);
+    this.evaluationStore.upsert(evaluation.id, evaluation);
+    // the API also made the evaluation its own copy of the scoring model
+    this.scoringModelDataService.load();
   }
 
   setActive(id: string) {

@@ -1,8 +1,8 @@
 // Copyright 2025 Carnegie Mellon University. All Rights Reserved.
 // Released under a MIT (SEI)-style license. See LICENSE.md in the scoringModel root for license information.
 
-import { Injectable, inject } from '@angular/core';
-import { forkJoin, Observable, of } from 'rxjs';
+import { ErrorHandler, Injectable, inject } from '@angular/core';
+import { defer, forkJoin, Observable, of } from 'rxjs';
 import { catchError, map, tap, take } from 'rxjs/operators';
 import {
   EvaluationPermission,
@@ -28,6 +28,11 @@ export class PermissionDataService {
     ScoringModelPermissionsService,
   );
   private teamPermissionService = inject(TeamPermissionsService);
+
+  private errorHandler = inject(ErrorHandler);
+
+  private requestCount = 0;
+  private storedRequest: Record<string, number> = {};
 
   private _permissions: SystemPermission[] = [];
   get permissions(): SystemPermission[] {
@@ -85,30 +90,61 @@ export class PermissionDataService {
   }
 
   loadEvaluationPermissions(): Observable<EvaluationPermissionClaim[]> {
-    return this.evaluationPermissionsService.getMyEvaluationPermissions().pipe(
-      take(1),
-      tap((x) => (this._evaluationPermissions = x)),
+    return this.keepLatest(
+      'evaluation',
+      () => this.evaluationPermissionsService.getMyEvaluationPermissions(),
+      (x) => (this._evaluationPermissions = x),
     );
   }
 
   loadScoringModelPermissions(): Observable<ScoringModelPermissionClaim[]> {
-    return this.scoringModelPermissionsService
-      .getMyScoringModelPermissions()
-      .pipe(
-        take(1),
-        tap((x) => (this._scoringModelPermissions = x)),
-      );
+    return this.keepLatest(
+      'scoringModel',
+      () => this.scoringModelPermissionsService.getMyScoringModelPermissions(),
+      (x) => (this._scoringModelPermissions = x),
+    );
   }
 
   /**
    * Waits for the given permission loads, then emits the item. Creating an item
    * gives its creator permissions on it, so the item's buttons need these before
-   * it is shown. A failed load doesn't hold back the item or the other loads.
+   * it is shown. A failed load is reported, but doesn't hold back the item
+   * or the other loads.
    */
   emitAfterLoading<T>(item: T, ...loads: Observable<unknown>[]): Observable<T> {
     return forkJoin(
-      loads.map((load) => load.pipe(catchError(() => of(undefined)))),
+      loads.map((load) =>
+        load.pipe(
+          catchError((error) => {
+            this.errorHandler.handleError(error);
+            return of(undefined);
+          }),
+        ),
+      ),
     ).pipe(map(() => item));
+  }
+
+  /**
+   * Stores a response unless a later request's response is already stored, so a
+   * slow request from before a change can't bring back the old permissions.
+   */
+  private keepLatest<T>(
+    key: string,
+    request: () => Observable<T>,
+    store: (value: T) => void,
+  ): Observable<T> {
+    return defer(() => {
+      const order = ++this.requestCount;
+      return request().pipe(
+        take(1),
+        tap((value) => {
+          if (order > (this.storedRequest[key] ?? 0)) {
+            this.storedRequest[key] = order;
+            store(value);
+          }
+        }),
+      );
+    });
   }
 
   loadTeamPermissions(): Observable<TeamPermissionClaim[]> {

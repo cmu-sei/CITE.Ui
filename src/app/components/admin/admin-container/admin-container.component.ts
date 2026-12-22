@@ -200,11 +200,16 @@ export class AdminContainerComponent implements OnDestroy, OnInit {
       if (this.canViewUsers) {
         this.userDataService.load().pipe(take(1)).subscribe();
       }
+      // The API returns the evaluations this user may see. The sections check
+      // the user's permissions on each one as it arrives, so load those first.
+      this.permissionDataService
+        .emitAfterLoading(
+          undefined,
+          this.permissionDataService.loadEvaluationPermissions(),
+        )
+        .subscribe(() => this.evaluationDataService.load());
     });
-    // The API returns the evaluations this user may see.
-    this.evaluationDataService.load();
     this.permissionDataService.loadScoringModelPermissions().subscribe();
-    this.permissionDataService.loadEvaluationPermissions().subscribe();
     this.signalRService
       .startConnection(ApplicationArea.admin)
       .then(() => {
@@ -275,6 +280,8 @@ export class AdminContainerComponent implements OnDestroy, OnInit {
 
   ngOnDestroy() {
     this.signalRService.leave();
+    // the home page shows only the user's own evaluations
+    this.evaluationDataService.unload();
     this.unsubscribe$.next(null);
     this.unsubscribe$.complete();
   }

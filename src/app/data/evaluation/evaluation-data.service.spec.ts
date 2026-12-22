@@ -18,10 +18,14 @@ import {
   EvaluationPermissionsService,
   EvaluationService,
   ItemStatus,
+  ScoringModelPermission,
+  ScoringModelPermissionClaim,
   ScoringModelPermissionsService,
+  ScoringModelService,
   SystemPermissionsService,
 } from '../../generated/cite.api';
 import { PermissionDataService } from '../permission/permission-data.service';
+import { ScoringModelQuery } from '../scoring-model/scoring-model.query';
 import { filter, map } from 'rxjs/operators';
 import { EvaluationDataService } from './evaluation-data.service';
 import { EvaluationQuery } from './evaluation.query';
@@ -60,6 +64,7 @@ function setup(
     api?: EvaluationApi;
     queryParams?: Params;
     evaluationClaims?: EvaluationPermissionClaim[];
+    scoringModelClaims?: ScoringModelPermissionClaim[];
   } = {},
 ) {
   const api = {
@@ -99,8 +104,16 @@ function setup(
       {
         provide: ScoringModelPermissionsService,
         useValue: {
-          getMyScoringModelPermissions: vi.fn(() => of([])),
+          getMyScoringModelPermissions: vi.fn(() =>
+            of(overrides.scoringModelClaims ?? []),
+          ),
         } satisfies ApiStub<ScoringModelPermissionsService>,
+      },
+      {
+        provide: ScoringModelService,
+        useValue: {
+          getScoringModels: vi.fn(() => of([{ id: 'sm-new' }])),
+        } satisfies ApiStub<ScoringModelService>,
       },
       {
         provide: SystemPermissionsService,
@@ -483,7 +496,7 @@ describe('EvaluationDataService', () => {
   /**
    * Verifies: a created, copied or uploaded evaluation enters the store only once its creator's permissions are loaded, so its buttons are enabled at once.
    * Interacts with: the EvaluationService endpoint of each row, the "my permissions" endpoints through the real PermissionDataService, EvaluationQuery.
-   * Data: the user holds no claims at first; the reload grants ManageEvaluation on the new item 'new'.
+   * Data: the user holds no claims at first; the reload grants ManageEvaluation on the new item 'new' and EditScoringModel on its scoring model 'sm-new'.
    */
   it.each<{
     method: string;
@@ -528,12 +541,22 @@ describe('EvaluationDataService', () => {
           permissions: [EvaluationPermission.ManageEvaluation],
         },
       ],
+      scoringModelClaims: [
+        {
+          scoringModelId: 'sm-new',
+          permissions: [ScoringModelPermission.EditScoringModel],
+        },
+      ],
     });
     const permissions = TestBed.inject(PermissionDataService);
     const couldManage = recordEmissions(
       query.selectAll().pipe(
         filter((items) => items.some((item) => item.id === 'new')),
-        map(() => permissions.canManageEvaluation('new')),
+        map(
+          () =>
+            permissions.canManageEvaluation('new') &&
+            permissions.canEditScoringModel('sm-new'),
+        ),
       ),
     );
     expect(permissions.canManageEvaluation('new')).toBe(false);
@@ -542,6 +565,9 @@ describe('EvaluationDataService', () => {
 
     expect(couldManage[0]).toBe(true);
     expect(query.getValue().loading).toBe(false);
+    expect(query.getEntity('new').dateCreated).toBeInstanceOf(Date);
+    // the edit dialog lists the new evaluation's own scoring model
+    expect(TestBed.inject(ScoringModelQuery).hasEntity('sm-new')).toBe(true);
   });
 
   describe('SignalR entry points', () => {

@@ -2,9 +2,16 @@
 // Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
 
 import { describe, it, expect, vi } from 'vitest';
-import { Provider } from '@angular/core';
+import { ErrorHandler, Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
+import {
+  defer,
+  firstValueFrom,
+  Observable,
+  of,
+  Subject,
+  throwError,
+} from 'rxjs';
 import {
   EvaluationPermission,
   EvaluationPermissionClaim,
@@ -198,11 +205,15 @@ describe('PermissionDataService', () => {
     });
 
     /**
-     * Verifies: emitAfterLoading() still emits the item when one load fails, and the other load's claims still arrive.
+     * Verifies: emitAfterLoading() still emits the item when one load fails, reports the failure, and the other load's claims still arrive.
      * Interacts with: the evaluation permission endpoint, which fails.
      * Data: the evaluation endpoint throws, the scoring model endpoint answers.
      */
     it('emitAfterLoading() emits the item and keeps the other claims when a load fails', () => {
+      const handleError = vi.fn();
+      TestBed.configureTestingModule({
+        providers: [{ provide: ErrorHandler, useValue: { handleError } }],
+      });
       const service = refreshingService(
         throwError(() => new Error('500')),
         of<ScoringModelPermissionClaim[]>([
@@ -224,6 +235,36 @@ describe('PermissionDataService', () => {
         ),
       ).toEqual([item]);
       expect(service.canEditScoringModel('new')).toBe(true);
+      expect(handleError).toHaveBeenCalledOnce();
+    });
+
+    /**
+     * Verifies: a slow request's response doesn't replace the claims a later request already brought back.
+     * Interacts with: the evaluation permission endpoint, whose two requests answer in reverse order.
+     * Data: the first request answers without claims, the second with ManageEvaluation on the new item.
+     */
+    it('keeps the claims of the latest request when responses arrive out of order', () => {
+      const requests = [
+        new Subject<EvaluationPermissionClaim[]>(),
+        new Subject<EvaluationPermissionClaim[]>(),
+      ];
+      let sent = 0;
+      const service = refreshingService(
+        defer(() => requests[sent++]),
+        of<ScoringModelPermissionClaim[]>([]),
+      );
+      service.loadEvaluationPermissions().subscribe();
+      service.loadEvaluationPermissions().subscribe();
+
+      requests[1].next([
+        {
+          evaluationId: 'new',
+          permissions: [EvaluationPermission.ManageEvaluation],
+        },
+      ]);
+      requests[0].next([]);
+
+      expect(service.canManageEvaluation('new')).toBe(true);
     });
   });
 

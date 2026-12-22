@@ -6,7 +6,7 @@ import { Component, NgZone, Type, input, output } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, Router } from '@angular/router';
-import { EMPTY, of, throwError } from 'rxjs';
+import { EMPTY, Observable, of, Subject, throwError } from 'rxjs';
 import { screen, waitFor } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { MatButtonModule } from '@angular/material/button';
@@ -17,6 +17,8 @@ import { MatToolbarModule } from '@angular/material/toolbar';
 import { ComnAuthService } from '@cmusei/crucible-common';
 import {
   Evaluation,
+  EvaluationPermissionClaim,
+  EvaluationPermissionsService,
   EvaluationService,
   HealthCheckService,
   SystemPermission,
@@ -25,6 +27,7 @@ import {
 } from '../../../generated/cite.api';
 import { AdminContainerComponent } from './admin-container.component';
 import { EvaluationDataService } from '../../../data/evaluation/evaluation-data.service';
+import { EvaluationQuery } from '../../../data/evaluation/evaluation.query';
 import { ScoringModelDataService } from '../../../data/scoring-model/scoring-model-data.service';
 import { TeamTypeDataService } from '../../../data/teamtype/team-type-data.service';
 import { UserDataService } from '../../../data/user/user-data.service';
@@ -78,6 +81,7 @@ class AdminGroupsStubComponent {}
 async function renderAdminContainer(
   overrides: {
     system?: SystemPermission[];
+    evaluationClaims?: Observable<EvaluationPermissionClaim[]>;
     section?: string;
     apiVersion?: () => ReturnType<
       BodyOverload<HealthCheckService['getVersion']>
@@ -142,6 +146,16 @@ async function renderAdminContainer(
     ],
     providers: [
       ...permissionDataProviders({ system: overrides.system ?? [] }),
+      ...(overrides.evaluationClaims
+        ? [
+            {
+              provide: EvaluationPermissionsService,
+              useValue: {
+                getMyEvaluationPermissions: () => overrides.evaluationClaims,
+              } satisfies ApiStub<EvaluationPermissionsService>,
+            },
+          ]
+        : []),
       // Real data services over stubbed endpoints, so the gates are checked
       // against what actually lands in the Akita stores.
       EvaluationDataService,
@@ -280,6 +294,27 @@ describe('AdminContainerComponent', () => {
           .evaluationList()
           .map((e) => e.id),
       ).toEqual(['e-all']);
+    });
+
+    /**
+     * Verifies: the evaluations are requested only once the user's permissions on them are loaded, and leaving the page clears them.
+     * Interacts with: EvaluationPermissionsService.getMyEvaluationPermissions held open with a Subject, EvaluationService.getEvaluations stub, real EvaluationQuery.
+     * Data: system [CreateEvaluations].
+     * Why: the Submissions section filters by permission when the evaluations arrive, and the home page would show the ones without a team.
+     */
+    it('loads the evaluations after the permissions on them and clears them on leaving', async () => {
+      const claims = new Subject<EvaluationPermissionClaim[]>();
+      const { evaluationApi, fixture } = await renderAdminContainer({
+        system: [SystemPermission.CreateEvaluations],
+        evaluationClaims: claims,
+      });
+      expect(evaluationApi.getEvaluations).not.toHaveBeenCalled();
+
+      claims.next([]);
+      expect(TestBed.inject(EvaluationQuery).hasEntity('e-all')).toBe(true);
+
+      fixture.destroy();
+      expect(TestBed.inject(EvaluationQuery).getAll()).toEqual([]);
     });
 
     /**

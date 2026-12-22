@@ -337,24 +337,26 @@ describe('AdminEvaluationsComponent', () => {
     });
 
     /**
-     * Verifies: the Memberships panel renders without any ManageEvaluation grant (current behavior).
+     * Verifies: the Memberships panel renders only for a user who can manage that evaluation.
      * Interacts with: the expanded detail row, the memberships child stub.
-     * Data: evaluation claim ViewEvaluation on e1 (no Manage anywhere).
+     * Data: per row, one evaluation claim on e1.
      */
-    it('shows the memberships panel without ManageEvaluation', async () => {
-      const { child, expand } = await renderEvaluations(
-        onEvaluation('e1', EvaluationPermission.ViewEvaluation),
-      );
-      await expand('Exercise A');
+    it.each([
+      { permission: EvaluationPermission.ManageEvaluation, shown: 'e1' },
+      { permission: EvaluationPermission.EditEvaluation, shown: undefined },
+    ])(
+      'shows the memberships panel only with ManageEvaluation: $permission',
+      async ({ permission, shown }) => {
+        const { child, expand } = await renderEvaluations(
+          onEvaluation('e1', permission),
+        );
+        await expand('Exercise A');
 
-      // Current behavior; see agent-docs/ui-test-bugs/cite.ui.md.
-      expect(
-        screen.getByText('Memberships', { selector: 'h4' }),
-      ).toBeInTheDocument();
-      expect(child(EvaluationMembershipsStubComponent)?.evaluationId()).toBe(
-        'e1',
-      );
-    });
+        expect(child(EvaluationMembershipsStubComponent)?.evaluationId()).toBe(
+          shown,
+        );
+      },
+    );
   });
 
   describe('canEdit gate', () => {
