@@ -6,6 +6,7 @@ import {
   Component,
   Input,
   OnDestroy,
+  computed,
   inject,
   input,
   output,
@@ -66,6 +67,9 @@ export class EvaluationInfoComponent implements OnDestroy {
   readonly myTeamId = input<string>(undefined);
   readonly evaluationList = input<Evaluation[]>(undefined);
   readonly moveList = input<Move[]>(undefined);
+  readonly sortedMoveList = computed(() =>
+    [...(this.moveList() ?? [])].sort((a, b) => +a.moveNumber - +b.moveNumber),
+  );
   readonly scoresheetOnRight = input<boolean>(undefined);
   readonly noChanges = input<boolean>(undefined);
   @Input() selectedSection: Section;
@@ -156,13 +160,6 @@ export class EvaluationInfoComponent implements OnDestroy {
       this.isCurrentMoveNumber &&
       +this.displayedMoveNumber < +this.getMaxMoveNumber()
     );
-  }
-
-  sortedMoveList() {
-    const moveList = this.moveList();
-    return moveList
-      ? moveList.sort((a, b) => (+a.moveNumber < +b.moveNumber ? -1 : 1))
-      : [];
   }
 
   getMinMoveNumber() {
