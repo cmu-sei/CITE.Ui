@@ -10,12 +10,25 @@ import {
   HttpResponse,
 } from '@angular/common/http';
 import { ActivatedRoute, Params, Router } from '@angular/router';
-import { firstValueFrom, of, Subject, throwError } from 'rxjs';
+import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 import {
   Evaluation,
+  EvaluationPermission,
+  EvaluationPermissionClaim,
+  EvaluationPermissionsService,
   EvaluationService,
   ItemStatus,
+  ScoringModel,
+  ScoringModelPermission,
+  ScoringModelPermissionClaim,
+  ScoringModelPermissionsService,
+  ScoringModelService,
+  SystemPermissionsService,
 } from '../../generated/cite.api';
+import { PermissionDataService } from '../permission/permission-data.service';
+import { ScoringModelQuery } from '../scoring-model/scoring-model.query';
+import { ScoringModelStore } from '../scoring-model/scoring-model.store';
+import { filter, map } from 'rxjs/operators';
 import { EvaluationDataService } from './evaluation-data.service';
 import { EvaluationQuery } from './evaluation.query';
 import { EvaluationStore } from './evaluation.store';
@@ -48,7 +61,17 @@ function makeEvaluation(overrides: Partial<Evaluation> = {}): Evaluation {
   };
 }
 
-function setup(overrides: { api?: EvaluationApi; queryParams?: Params } = {}) {
+function setup(
+  overrides: {
+    api?: EvaluationApi;
+    queryParams?: Params;
+    evaluationClaims?: EvaluationPermissionClaim[];
+    // the claims arrive when this emits, or at once
+    claimsAfter?: Observable<void>;
+    scoringModelClaims?: ScoringModelPermissionClaim[];
+    scoringModel?: Observable<ScoringModel>;
+  } = {},
+) {
   const api = {
     getEvaluations: vi.fn(() => of([makeEvaluation()])),
     getMyEvaluations: vi.fn(() => of([makeEvaluation({ id: 'mine' })])),
@@ -75,6 +98,40 @@ function setup(overrides: { api?: EvaluationApi; queryParams?: Params } = {}) {
       { provide: Router, useValue: router },
       { provide: ActivatedRoute, useValue: route },
       EvaluationDataService,
+      {
+        provide: EvaluationPermissionsService,
+        useValue: {
+          getMyEvaluationPermissions: vi.fn(() =>
+            (overrides.claimsAfter ?? of(undefined)).pipe(
+              map(() => overrides.evaluationClaims ?? []),
+            ),
+          ),
+        } satisfies ApiStub<EvaluationPermissionsService>,
+      },
+      {
+        provide: ScoringModelPermissionsService,
+        useValue: {
+          getMyScoringModelPermissions: vi.fn(() =>
+            (overrides.claimsAfter ?? of(undefined)).pipe(
+              map(() => overrides.scoringModelClaims ?? []),
+            ),
+          ),
+        } satisfies ApiStub<ScoringModelPermissionsService>,
+      },
+      {
+        provide: ScoringModelService,
+        useValue: {
+          getScoringModel: vi.fn(
+            (id: string) => overrides.scoringModel ?? of({ id }),
+          ),
+        } satisfies ApiStub<ScoringModelService>,
+      },
+      {
+        provide: SystemPermissionsService,
+        useValue: {
+          getMySystemPermissions: vi.fn(() => of([])),
+        } satisfies ApiStub<SystemPermissionsService>,
+      },
     ]),
   });
 
@@ -117,6 +174,32 @@ describe('EvaluationDataService', () => {
       expect(api.getMyEvaluations).toHaveBeenCalled();
       expect(api.getEvaluations).not.toHaveBeenCalled();
       expect(query.getAll().map((e) => e.id)).toEqual(['mine']);
+    });
+
+    /**
+     * Verifies: a list that arrives after loadMine() or unload() replaced it is ignored.
+     * Interacts with: EvaluationService.getEvaluations held open with a Subject, EvaluationQuery.
+     * Data: per row, what replaces the pending load() and the evaluations left in the store.
+     */
+    it.each<{
+      name: string;
+      replace: (service: EvaluationDataService) => void;
+      left: string[];
+    }>([
+      { name: 'loadMine()', replace: (s) => s.loadMine(), left: ['mine'] },
+      { name: 'unload()', replace: (s) => s.unload(), left: [] },
+    ])('$name replaces a load() still waiting', ({ replace, left }) => {
+      const all = new Subject<Evaluation[]>();
+      const { service, query } = setup({
+        api: { getEvaluations: vi.fn(() => all) },
+      });
+      service.load();
+
+      replace(service);
+      all.next([makeEvaluation({ id: 'late' })]);
+
+      expect(query.getAll().map((e) => e.id)).toEqual(left);
+      expect(query.getValue().loading).toBe(false);
     });
 
     /**
@@ -446,6 +529,118 @@ describe('EvaluationDataService', () => {
       expect(query.getValue().loading).toBe(false);
     });
   });
+
+  /**
+   * Verifies: a created, copied or uploaded evaluation enters the store only once its creator's permissions are loaded, so its buttons are enabled at once.
+   * Interacts with: the EvaluationService endpoint of each row, the "my permissions" endpoints through the real PermissionDataService, EvaluationQuery.
+   * Data: the user holds no claims at first; the reload grants ManageEvaluation on the new item 'new' and EditScoringModel on its scoring model 'sm-new'.
+   */
+  it.each(
+    (
+      [
+        {
+          method: 'add()',
+          api: () => ({
+            createEvaluation: vi.fn(() =>
+              of(makeEvaluation({ id: 'new', scoringModelId: 'sm-new' })),
+            ),
+          }),
+          run: (service) => service.add(makeEvaluation({ id: undefined })),
+        },
+        {
+          method: 'copy()',
+          api: () => ({
+            copyEvaluation: vi.fn(() =>
+              of(makeEvaluation({ id: 'new', scoringModelId: 'sm-new' })),
+            ),
+          }),
+          run: (service) => service.copy('x1'),
+        },
+        {
+          method: 'uploadJson()',
+          api: () => ({
+            uploadJsonFiles: vi.fn(() =>
+              of(
+                new HttpResponse({
+                  status: 200,
+                  body: makeEvaluation({ id: 'new', scoringModelId: 'sm-new' }),
+                }),
+              ),
+            ),
+          }),
+          run: (service) =>
+            service.uploadJson(new File(['{}'], 'x.json'), 'events', true),
+        },
+      ] as {
+        method: string;
+        api: () => ApiStub<EvaluationService>;
+        run: (service: EvaluationDataService) => void;
+      }[]
+    ).flatMap((row) => [
+      { ...row, last: 'permissions' },
+      { ...row, last: 'scoring model' },
+    ]),
+  )(
+    '$method stores the item with its permissions loaded when the $last arrives last',
+    ({ api, run, last }) => {
+      const claims = new Subject<void>();
+      const scoringModel = new Subject<ScoringModel>();
+      const { service, query } = setup({
+        api: api(),
+        claimsAfter: claims,
+        scoringModel,
+        evaluationClaims: [
+          {
+            evaluationId: 'new',
+            permissions: [EvaluationPermission.ManageEvaluation],
+          },
+        ],
+        scoringModelClaims: [
+          {
+            scoringModelId: 'sm-new',
+            permissions: [ScoringModelPermission.EditScoringModel],
+          },
+        ],
+      });
+      TestBed.inject(ScoringModelStore).set([{ id: 'sm1' }]);
+      TestBed.inject(ScoringModelStore).setActive('sm1');
+      const permissions = TestBed.inject(PermissionDataService);
+      const couldManage = recordEmissions(
+        query.selectAll().pipe(
+          filter((items) => items.some((item) => item.id === 'new')),
+          map(
+            () =>
+              permissions.canManageEvaluation('new') &&
+              permissions.canEditScoringModel('sm-new'),
+          ),
+        ),
+      );
+      expect(permissions.canManageEvaluation('new')).toBe(false);
+
+      run(service);
+      // the edit dialog copies the scoring models when it opens, so the new one has to be there too
+      const answers = [
+        () => claims.next(),
+        () => scoringModel.next({ id: 'sm-new' }),
+      ];
+      if (last === 'permissions') {
+        answers.reverse();
+      }
+      answers[0]();
+      expect(query.hasEntity('new')).toBe(false);
+      answers[1]();
+
+      expect(couldManage[0]).toBe(true);
+      expect(query.getValue().loading).toBe(false);
+      expect(query.getEntity('new').dateCreated).toBeInstanceOf(Date);
+      const scoringModels = TestBed.inject(ScoringModelQuery);
+      expect(scoringModels.getAll().map((s) => s.id)).toEqual([
+        'sm1',
+        'sm-new',
+      ]);
+      expect(scoringModels.getActiveId()).toBe('sm1');
+    },
+  );
 
   describe('SignalR entry points', () => {
     /**

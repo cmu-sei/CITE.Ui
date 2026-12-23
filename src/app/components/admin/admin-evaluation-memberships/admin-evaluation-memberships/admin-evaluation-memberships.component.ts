@@ -73,7 +73,7 @@ export class AdminEvaluationMembershipsComponent implements OnInit, OnChanges {
   }
 
   ngOnChanges(changes: SimpleChanges) {
-    this.canEdit = this.permissionDataService.canEditEvaluation(
+    this.canEdit = this.permissionDataService.canManageEvaluation(
       this.evaluationId(),
     );
   }

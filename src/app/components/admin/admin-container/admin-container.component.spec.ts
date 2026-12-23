@@ -6,7 +6,7 @@ import { Component, NgZone, Type, input, output } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, Router } from '@angular/router';
-import { EMPTY, of, throwError } from 'rxjs';
+import { EMPTY, Observable, of, Subject, throwError } from 'rxjs';
 import { screen, waitFor } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { MatButtonModule } from '@angular/material/button';
@@ -17,6 +17,8 @@ import { MatToolbarModule } from '@angular/material/toolbar';
 import { ComnAuthService } from '@cmusei/crucible-common';
 import {
   Evaluation,
+  EvaluationPermissionClaim,
+  EvaluationPermissionsService,
   EvaluationService,
   HealthCheckService,
   SystemPermission,
@@ -25,6 +27,7 @@ import {
 } from '../../../generated/cite.api';
 import { AdminContainerComponent } from './admin-container.component';
 import { EvaluationDataService } from '../../../data/evaluation/evaluation-data.service';
+import { EvaluationQuery } from '../../../data/evaluation/evaluation.query';
 import { ScoringModelDataService } from '../../../data/scoring-model/scoring-model-data.service';
 import { TeamTypeDataService } from '../../../data/teamtype/team-type-data.service';
 import { UserDataService } from '../../../data/user/user-data.service';
@@ -78,6 +81,7 @@ class AdminGroupsStubComponent {}
 async function renderAdminContainer(
   overrides: {
     system?: SystemPermission[];
+    evaluationClaims?: Observable<EvaluationPermissionClaim[]>;
     section?: string;
     apiVersion?: () => ReturnType<
       BodyOverload<HealthCheckService['getVersion']>
@@ -142,6 +146,16 @@ async function renderAdminContainer(
     ],
     providers: [
       ...permissionDataProviders({ system: overrides.system ?? [] }),
+      ...(overrides.evaluationClaims
+        ? [
+            {
+              provide: EvaluationPermissionsService,
+              useValue: {
+                getMyEvaluationPermissions: () => overrides.evaluationClaims,
+              } satisfies ApiStub<EvaluationPermissionsService>,
+            },
+          ]
+        : []),
       // Real data services over stubbed endpoints, so the gates are checked
       // against what actually lands in the Akita stores.
       EvaluationDataService,
@@ -262,16 +276,18 @@ describe('AdminContainerComponent', () => {
 
   describe('data loading by permission', () => {
     /**
-     * Verifies: ViewEvaluations loads every evaluation into the store and hands them to the evaluations section.
-     * Interacts with: EvaluationService.getEvaluations stub, real EvaluationDataService/Store, AdminEvaluations stub input.
-     * Data: system [ViewEvaluations]; default section (Evaluations).
+     * Verifies: the evaluations the API returns to this user are loaded and handed to the evaluations section, whatever their system permissions, not only the ones where they are on a team.
+     * Interacts with: EvaluationService.getEvaluations / getMyEvaluations stubs, real EvaluationDataService/Store, AdminEvaluations stub input.
+     * Data: each endpoint answers with a different evaluation; one row can view every evaluation, the other can only create them; default section (Evaluations).
      */
-    it('loads all evaluations with ViewEvaluations', async () => {
+    it.each([
+      SystemPermission.ViewEvaluations,
+      SystemPermission.CreateEvaluations,
+    ])('loads the evaluations the user may see with %s', async (permission) => {
       const { evaluationApi, fixture } = await renderAdminContainer({
-        system: [SystemPermission.ViewEvaluations],
+        system: [permission],
       });
       await fixture.whenStable();
-      expect(evaluationApi.getEvaluations).toHaveBeenCalled();
       expect(evaluationApi.getMyEvaluations).not.toHaveBeenCalled();
       expect(
         evaluationsSection(fixture)
@@ -281,21 +297,45 @@ describe('AdminContainerComponent', () => {
     });
 
     /**
-     * Verifies: without ViewEvaluations only the caller's own evaluations are loaded and handed to the evaluations section.
-     * Interacts with: EvaluationService.getMyEvaluations stub, real EvaluationDataService/Store, AdminEvaluations stub input.
-     * Data: system [CreateEvaluations]; default section (Evaluations).
+     * Verifies: the evaluations are requested only once the user's permissions on them are loaded, and leaving the page clears them.
+     * Interacts with: EvaluationPermissionsService.getMyEvaluationPermissions held open with a Subject, EvaluationService.getEvaluations stub, real EvaluationQuery.
+     * Data: system [CreateEvaluations].
+     * Why: the Submissions section filters by permission when the evaluations arrive, and the home page would show the ones without a team.
      */
-    it('loads only my evaluations without ViewEvaluations', async () => {
+    it('loads the evaluations after the permissions on them and clears them on leaving', async () => {
+      const claims = new Subject<EvaluationPermissionClaim[]>();
       const { evaluationApi, fixture } = await renderAdminContainer({
         system: [SystemPermission.CreateEvaluations],
+        evaluationClaims: claims,
       });
-      await fixture.whenStable();
       expect(evaluationApi.getEvaluations).not.toHaveBeenCalled();
-      expect(
-        evaluationsSection(fixture)
-          .evaluationList()
-          .map((e) => e.id),
-      ).toEqual(['e-mine']);
+      // the section's buttons wait too, so a new evaluation can't be lost to the list
+      expect(TestBed.inject(EvaluationQuery).getValue().loading).toBe(true);
+
+      claims.next([]);
+      expect(TestBed.inject(EvaluationQuery).hasEntity('e-all')).toBe(true);
+
+      fixture.destroy();
+      expect(TestBed.inject(EvaluationQuery).getAll()).toEqual([]);
+    });
+
+    /**
+     * Verifies: permissions that arrive after leaving the page don't load the evaluations.
+     * Interacts with: EvaluationPermissionsService.getMyEvaluationPermissions held open with a Subject, EvaluationService.getEvaluations stub.
+     * Data: system [CreateEvaluations].
+     * Why: the home page has loaded the user's own evaluations by then, and this list would replace them.
+     */
+    it('does not load the evaluations after leaving the page', async () => {
+      const claims = new Subject<EvaluationPermissionClaim[]>();
+      const { evaluationApi, fixture } = await renderAdminContainer({
+        system: [SystemPermission.CreateEvaluations],
+        evaluationClaims: claims,
+      });
+
+      fixture.destroy();
+      claims.next([]);
+
+      expect(evaluationApi.getEvaluations).not.toHaveBeenCalled();
     });
 
     /**

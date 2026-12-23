@@ -234,17 +234,15 @@ project root for license information or contact permission@sei.cmu.edu for full 
                   [canEdit]="canEdit(element)"
                 />
               </mat-expansion-panel>
-              @if (canManageEvaluation) {
-                <mat-expansion-panel>
-                  <mat-expansion-panel-header
-                    ><h4>Memberships</h4></mat-expansion-panel-header
-                  >
-                  <app-admin-evaluation-memberships
-                    [evaluationId]="element.id"
-                    [embedded]="false"
-                  />
-                </mat-expansion-panel>
-              }
+              <mat-expansion-panel>
+                <mat-expansion-panel-header
+                  ><h4>Memberships</h4></mat-expansion-panel-header
+                >
+                <app-admin-evaluation-memberships
+                  [evaluationId]="element.id"
+                  [embedded]="false"
+                />
+              </mat-expansion-panel>
             </div>
           }
         </div>

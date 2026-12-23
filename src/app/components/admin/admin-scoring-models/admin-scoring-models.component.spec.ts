@@ -348,6 +348,26 @@ describe('AdminScoringModelsComponent', () => {
     });
 
     /**
+     * Verifies: system EditEvaluations gives the categories of an evaluation's scoring model canEdit true, and a template's false.
+     * Interacts with: real PermissionDataService.hasPermission, the Show All checkbox, the categories child stub.
+     * Data: system [EditEvaluations]; sm3 belongs to evaluation e1, sm1 to none.
+     */
+    it.each([
+      { model: 'NCISS copy', expected: true },
+      { model: 'NCISS', expected: false },
+    ])(
+      'lets EditEvaluations edit the categories of $model: $expected',
+      async ({ model, expected }) => {
+        const { expand, user } = await renderScoringModels({
+          system: [SystemPermission.EditEvaluations],
+        });
+        await user.click(screen.getByLabelText('Show All'));
+
+        expect((await expand(model)).canEdit()).toBe(expected);
+      },
+    );
+
+    /**
      * Verifies: the edit dialog of a model copied into an evaluation is read-only even with system EditScoringModels.
      * Interacts with: real PermissionDataService.canEditScoringModel, the Show All checkbox, matDialogStub.
      * Data: system [EditScoringModels]; sm3 belongs to evaluation e1.

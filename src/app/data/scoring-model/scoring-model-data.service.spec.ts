@@ -10,12 +10,19 @@ import {
   HttpResponse,
 } from '@angular/common/http';
 import { ActivatedRoute, Params, Router } from '@angular/router';
-import { firstValueFrom, of, throwError } from 'rxjs';
+import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 import {
+  EvaluationPermissionsService,
   ItemStatus,
   ScoringModel,
+  ScoringModelPermission,
+  ScoringModelPermissionClaim,
+  ScoringModelPermissionsService,
   ScoringModelService,
+  SystemPermissionsService,
 } from '../../generated/cite.api';
+import { PermissionDataService } from '../permission/permission-data.service';
+import { filter, map } from 'rxjs/operators';
 import { ScoringModelDataService } from './scoring-model-data.service';
 import { ScoringModelQuery } from './scoring-model.query';
 import { ScoringModelStore } from './scoring-model.store';
@@ -42,7 +49,13 @@ function makeModel(overrides: Partial<ScoringModel> = {}): ScoringModel {
 }
 
 function setup(
-  overrides: { api?: ScoringModelApi; queryParams?: Params } = {},
+  overrides: {
+    api?: ScoringModelApi;
+    queryParams?: Params;
+    scoringModelClaims?: ScoringModelPermissionClaim[];
+    // the claims arrive when this emits, or at once
+    claimsAfter?: Observable<void>;
+  } = {},
 ) {
   const api = {
     getScoringModels: vi.fn(() => of([makeModel()])),
@@ -68,6 +81,28 @@ function setup(
       { provide: Router, useValue: router },
       { provide: ActivatedRoute, useValue: route },
       ScoringModelDataService,
+      {
+        provide: ScoringModelPermissionsService,
+        useValue: {
+          getMyScoringModelPermissions: vi.fn(() =>
+            (overrides.claimsAfter ?? of(undefined)).pipe(
+              map(() => overrides.scoringModelClaims ?? []),
+            ),
+          ),
+        } satisfies ApiStub<ScoringModelPermissionsService>,
+      },
+      {
+        provide: EvaluationPermissionsService,
+        useValue: {
+          getMyEvaluationPermissions: vi.fn(() => of([])),
+        } satisfies ApiStub<EvaluationPermissionsService>,
+      },
+      {
+        provide: SystemPermissionsService,
+        useValue: {
+          getMySystemPermissions: vi.fn(() => of([])),
+        } satisfies ApiStub<SystemPermissionsService>,
+      },
     ]),
   });
 
@@ -324,6 +359,69 @@ describe('ScoringModelDataService', () => {
     service.uploadJson(new File(['{}'], 'model.json'), 'events', true);
     expect(progress).toEqual([50, 0]);
     expect(query.getEntity('sm9')).toBeDefined();
+  });
+
+  /**
+   * Verifies: a created, copied or uploaded scoring model enters the store only once its creator's permissions are loaded, so its buttons are enabled at once.
+   * Interacts with: the ScoringModelService endpoint of each row, the "my permissions" endpoints through the real PermissionDataService, ScoringModelQuery.
+   * Data: the user holds no claims at first; the reload grants ManageScoringModel on the new item 'new'.
+   */
+  it.each<{
+    method: string;
+    api: () => ApiStub<ScoringModelService>;
+    run: (service: ScoringModelDataService) => void;
+  }>([
+    {
+      method: 'add()',
+      api: () => ({
+        createScoringModel: vi.fn(() => of(makeModel({ id: 'new' }))),
+      }),
+      run: (service) => service.add(makeModel({ id: undefined })),
+    },
+    {
+      method: 'copy()',
+      api: () => ({
+        copyScoringModel: vi.fn(() => of(makeModel({ id: 'new' }))),
+      }),
+      run: (service) => service.copy('x1'),
+    },
+    {
+      method: 'uploadJson()',
+      api: () => ({
+        uploadJsonFiles: vi.fn(() =>
+          of(new HttpResponse({ status: 200, body: makeModel({ id: 'new' }) })),
+        ),
+      }),
+      run: (service) =>
+        service.uploadJson(new File(['{}'], 'x.json'), 'events', true),
+    },
+  ])('$method stores the item with its permissions loaded', ({ api, run }) => {
+    const claims = new Subject<void>();
+    const { service, query } = setup({
+      api: api(),
+      claimsAfter: claims,
+      scoringModelClaims: [
+        {
+          scoringModelId: 'new',
+          permissions: [ScoringModelPermission.ManageScoringModel],
+        },
+      ],
+    });
+    const permissions = TestBed.inject(PermissionDataService);
+    const couldManage = recordEmissions(
+      query.selectAll().pipe(
+        filter((items) => items.some((item) => item.id === 'new')),
+        map(() => permissions.canManageScoringModel('new')),
+      ),
+    );
+    expect(permissions.canManageScoringModel('new')).toBe(false);
+
+    run(service);
+    expect(query.hasEntity('new')).toBe(false);
+    claims.next();
+
+    expect(couldManage[0]).toBe(true);
+    expect(query.getValue().loading).toBe(false);
   });
 
   /**

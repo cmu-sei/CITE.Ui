@@ -170,45 +170,49 @@ export class AdminContainerComponent implements OnDestroy, OnInit {
 
   ngOnInit() {
     this.userList = this.userQuery.selectAll();
-    this.permissionDataService.load().subscribe((x) => {
-      this.permissions = this.permissionDataService.permissions;
-      this.canViewScoringModels = this.permissionDataService.hasPermission(
-        SystemPermission.ViewScoringModels,
-      );
-      this.canCreateScoringModels = this.permissionDataService.hasPermission(
-        SystemPermission.CreateScoringModels,
-      );
-      this.canViewEvaluations = this.permissionDataService.hasPermission(
-        SystemPermission.ViewEvaluations,
-      );
-      this.canCreateEvaluations = this.permissionDataService.hasPermission(
-        SystemPermission.CreateEvaluations,
-      );
-      this.canViewGroups = this.permissionDataService.hasPermission(
-        SystemPermission.ViewGroups,
-      );
-      this.canViewRoles = this.permissionDataService.hasPermission(
-        SystemPermission.ViewRoles,
-      );
-      this.canViewTeamTypes = this.permissionDataService.hasPermission(
-        SystemPermission.ViewTeamTypes,
-      );
-      this.canViewUsers = this.permissionDataService.hasPermission(
-        SystemPermission.ViewUsers,
-      );
-      // Load evaluations based on user permissions (must be inside load callback so permissions are available)
-      if (this.canViewEvaluations) {
-        this.evaluationDataService.load();
-      } else {
-        this.evaluationDataService.loadMine();
-      }
-      // Only load users if user has permission
-      if (this.canViewUsers) {
-        this.userDataService.load().pipe(take(1)).subscribe();
-      }
-    });
+    this.permissionDataService
+      .load()
+      .pipe(takeUntil(this.unsubscribe$))
+      .subscribe((x) => {
+        this.permissions = this.permissionDataService.permissions;
+        this.canViewScoringModels = this.permissionDataService.hasPermission(
+          SystemPermission.ViewScoringModels,
+        );
+        this.canCreateScoringModels = this.permissionDataService.hasPermission(
+          SystemPermission.CreateScoringModels,
+        );
+        this.canViewEvaluations = this.permissionDataService.hasPermission(
+          SystemPermission.ViewEvaluations,
+        );
+        this.canCreateEvaluations = this.permissionDataService.hasPermission(
+          SystemPermission.CreateEvaluations,
+        );
+        this.canViewGroups = this.permissionDataService.hasPermission(
+          SystemPermission.ViewGroups,
+        );
+        this.canViewRoles = this.permissionDataService.hasPermission(
+          SystemPermission.ViewRoles,
+        );
+        this.canViewTeamTypes = this.permissionDataService.hasPermission(
+          SystemPermission.ViewTeamTypes,
+        );
+        this.canViewUsers = this.permissionDataService.hasPermission(
+          SystemPermission.ViewUsers,
+        );
+        // Only load users if user has permission
+        if (this.canViewUsers) {
+          this.userDataService.load().pipe(take(1)).subscribe();
+        }
+        // The API returns the evaluations this user may see. The sections check
+        // the user's permissions on each one as it arrives, so load those first.
+        this.evaluationDataService.load(
+          this.permissionDataService.emitAfterLoading(
+            undefined,
+            this.permissionDataService.loadEvaluationPermissions(),
+          ),
+        );
+      });
     this.permissionDataService.loadScoringModelPermissions().subscribe();
-    this.permissionDataService.loadEvaluationPermissions().subscribe();
     this.signalRService
       .startConnection(ApplicationArea.admin)
       .then(() => {
@@ -279,6 +283,8 @@ export class AdminContainerComponent implements OnDestroy, OnInit {
 
   ngOnDestroy() {
     this.signalRService.leave();
+    // the home page shows only the user's own evaluations
+    this.evaluationDataService.unload();
     this.unsubscribe$.next(null);
     this.unsubscribe$.complete();
   }

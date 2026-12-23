@@ -14,9 +14,10 @@ import {
   UpdateScoringModelRequest,
   CreateScoringModelRequest,
 } from 'src/app/generated/cite.api';
-import { map, take, tap } from 'rxjs/operators';
-import { BehaviorSubject, Observable, combineLatest, Subject } from 'rxjs';
+import { concatMap, map, switchMap, take, tap } from 'rxjs/operators';
+import { BehaviorSubject, Observable, combineLatest, of, Subject } from 'rxjs';
 import { HttpEventType, HttpResponse } from '@angular/common/http';
+import { PermissionDataService } from '../permission/permission-data.service';
 
 @Injectable({
   providedIn: 'root',
@@ -25,6 +26,7 @@ export class ScoringModelDataService {
   private scoringModelStore = inject(ScoringModelStore);
   private scoringModelQuery = inject(ScoringModelQuery);
   private scoringModelService = inject(ScoringModelService);
+  private permissionDataService = inject(PermissionDataService);
   private router = inject(Router);
   private activatedRoute = inject(ActivatedRoute);
 
@@ -161,6 +163,14 @@ export class ScoringModelDataService {
       });
   }
 
+  /** Fetches one scoring model into the store without making it active; the caller subscribes. */
+  refreshById(id: string): Observable<ScoringModel> {
+    return this.scoringModelService.getScoringModel(id).pipe(
+      take(1),
+      tap((s) => this.scoringModelStore.upsert(s.id, { ...s })),
+    );
+  }
+
   unload() {
     this.scoringModelStore.set([]);
     this.setActive('');
@@ -194,6 +204,12 @@ export class ScoringModelDataService {
         scoringCategories: [],
       } satisfies Required<CreateScoringModelRequest>)
       .pipe(
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadScoringModelPermissions(),
+          ),
+        ),
         tap(() => {
           this.scoringModelStore.setLoading(false);
         }),
@@ -210,6 +226,12 @@ export class ScoringModelDataService {
     this.scoringModelService
       .copyScoringModel(id)
       .pipe(
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadScoringModelPermissions(),
+          ),
+        ),
         tap(() => {
           this.scoringModelStore.setLoading(false);
         }),
@@ -274,12 +296,22 @@ export class ScoringModelDataService {
     return this.scoringModelService.downloadJson(id);
   }
 
-  uploadJson(file: File, observe: any, reportProgress: boolean) {
+  uploadJson(file: File, observe: 'events', reportProgress: boolean) {
     this.scoringModelStore.setLoading(true);
     this.scoringModelService
       .uploadJsonFiles(file, observe, reportProgress)
+      .pipe(
+        concatMap((event) =>
+          event instanceof HttpResponse
+            ? this.permissionDataService.emitAfterLoading(
+                event,
+                this.permissionDataService.loadScoringModelPermissions(),
+              )
+            : of(event),
+        ),
+      )
       .subscribe(
-        (event: any) => {
+        (event) => {
           if (event.type === HttpEventType.UploadProgress) {
             const uploadProgress = Math.round(
               (100 * event.loaded) / event.total,

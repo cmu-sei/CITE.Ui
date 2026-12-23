@@ -14,9 +14,18 @@ import {
   ItemStatus,
   UpdateEvaluationRequest,
 } from 'src/app/generated/cite.api';
-import { map, take, tap } from 'rxjs/operators';
-import { BehaviorSubject, Observable, combineLatest, Subject } from 'rxjs';
+import { concatMap, map, switchMap, take, tap } from 'rxjs/operators';
+import {
+  BehaviorSubject,
+  Observable,
+  Subscription,
+  combineLatest,
+  of,
+  Subject,
+} from 'rxjs';
 import { HttpEventType, HttpResponse } from '@angular/common/http';
+import { PermissionDataService } from '../permission/permission-data.service';
+import { ScoringModelDataService } from '../scoring-model/scoring-model-data.service';
 
 @Injectable({
   providedIn: 'root',
@@ -25,6 +34,9 @@ export class EvaluationDataService {
   private evaluationStore = inject(EvaluationStore);
   private evaluationQuery = inject(EvaluationQuery);
   private evaluationService = inject(EvaluationService);
+  private permissionDataService = inject(PermissionDataService);
+  private scoringModelDataService = inject(ScoringModelDataService);
+  private listRequest = Subscription.EMPTY;
   private router = inject(Router);
   private activatedRoute = inject(ActivatedRoute);
 
@@ -133,33 +145,22 @@ export class EvaluationDataService {
     }
   }
 
-  load() {
-    this.evaluationStore.setLoading(true);
-    this.evaluationService
-      .getEvaluations()
-      .pipe(
-        tap(() => {
-          this.evaluationStore.setLoading(false);
-        }),
-        take(1),
-      )
-      .subscribe(
-        (evaluations) => {
-          evaluations.forEach((e) => {
-            this.setAsDates(e);
-          });
-          this.evaluationStore.set(evaluations);
-        },
-        (error) => {
-          this.evaluationStore.set([]);
-        },
-      );
+  /** Loads every evaluation the user may see, once `ready` has emitted. */
+  load(ready: Observable<unknown> = of(undefined)) {
+    this.loadList(
+      ready.pipe(switchMap(() => this.evaluationService.getEvaluations())),
+    );
   }
 
   loadMine() {
+    this.loadList(this.evaluationService.getMyEvaluations());
+  }
+
+  // Fills the store from the request, unless another list or unload() replaces it first.
+  private loadList(request: Observable<Evaluation[]>) {
+    this.listRequest.unsubscribe();
     this.evaluationStore.setLoading(true);
-    this.evaluationService
-      .getMyEvaluations()
+    this.listRequest = request
       .pipe(
         tap(() => {
           this.evaluationStore.setLoading(false);
@@ -203,6 +204,7 @@ export class EvaluationDataService {
   }
 
   unload() {
+    this.listRequest.unsubscribe();
     this.evaluationStore.setActive('');
     this.evaluationStore.set([]);
   }
@@ -212,6 +214,7 @@ export class EvaluationDataService {
     this.evaluationService
       .createEvaluation(evaluation)
       .pipe(
+        switchMap((s) => this.loadDetailsOf(s, s)),
         tap(() => {
           this.evaluationStore.setLoading(false);
         }),
@@ -219,8 +222,7 @@ export class EvaluationDataService {
       )
       .subscribe(
         (s) => {
-          this.setAsDates(s);
-          this.evaluationStore.add(s);
+          this.updateStore(s);
         },
         (error) => {
           this.evaluationStore.setLoading(false);
@@ -233,6 +235,7 @@ export class EvaluationDataService {
     this.evaluationService
       .copyEvaluation(id)
       .pipe(
+        switchMap((s) => this.loadDetailsOf(s, s)),
         tap(() => {
           this.evaluationStore.setLoading(false);
         }),
@@ -240,7 +243,7 @@ export class EvaluationDataService {
       )
       .subscribe(
         (s) => {
-          this.evaluationStore.add(s);
+          this.updateStore(s);
         },
         (error) => {
           this.evaluationStore.setLoading(false);
@@ -303,12 +306,19 @@ export class EvaluationDataService {
     return this.evaluationService.downloadJson(id);
   }
 
-  uploadJson(file: File, observe: any, reportProgress: boolean) {
+  uploadJson(file: File, observe: 'events', reportProgress: boolean) {
     this.evaluationStore.setLoading(true);
     this.evaluationService
       .uploadJsonFiles(file, observe, reportProgress)
+      .pipe(
+        concatMap((event) =>
+          event instanceof HttpResponse
+            ? this.loadDetailsOf(event.body, event)
+            : of(event),
+        ),
+      )
       .subscribe(
-        (event: any) => {
+        (event) => {
           if (event.type === HttpEventType.UploadProgress) {
             const uploadProgress = Math.round(
               (100 * event.loaded) / event.total,
@@ -318,8 +328,7 @@ export class EvaluationDataService {
             this.uploadProgress.next(0);
             this.evaluationStore.setLoading(false);
             if (event.status === 200) {
-              const evaluation = event.body;
-              this.evaluationStore.upsert(evaluation.id, evaluation);
+              this.updateStore(event.body);
             }
           }
         },
@@ -328,6 +337,22 @@ export class EvaluationDataService {
           this.uploadProgress.next(0);
         },
       );
+  }
+
+  /**
+   * Emits the response once the new evaluation can be shown: the user's
+   * permissions on it are loaded, and so is the copy of the scoring model the
+   * API made for it, which the edit dialog lists.
+   */
+  private loadDetailsOf<T>(evaluation: Evaluation, response: T): Observable<T> {
+    return this.permissionDataService.emitAfterLoading(
+      response,
+      this.permissionDataService.loadEvaluationPermissions(),
+      this.permissionDataService.loadScoringModelPermissions(),
+      ...(evaluation?.scoringModelId
+        ? [this.scoringModelDataService.refreshById(evaluation.scoringModelId)]
+        : []),
+    );
   }
 
   setActive(id: string) {

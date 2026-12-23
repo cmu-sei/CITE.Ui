@@ -337,20 +337,20 @@ describe('AdminEvaluationsComponent', () => {
     });
 
     /**
-     * Verifies: the Memberships panel renders without any ManageEvaluation grant (current behavior).
+     * Verifies: the Memberships panel renders for anyone who can see the evaluation; the panel itself decides who can change it.
      * Interacts with: the expanded detail row, the memberships child stub.
-     * Data: evaluation claim ViewEvaluation on e1 (no Manage anywhere).
+     * Data: per row, one evaluation claim on e1.
      */
-    it('shows the memberships panel without ManageEvaluation', async () => {
+    it.each([
+      EvaluationPermission.ManageEvaluation,
+      EvaluationPermission.EditEvaluation,
+      EvaluationPermission.ViewEvaluation,
+    ])('shows the memberships panel with %s', async (permission) => {
       const { child, expand } = await renderEvaluations(
-        onEvaluation('e1', EvaluationPermission.ViewEvaluation),
+        onEvaluation('e1', permission),
       );
       await expand('Exercise A');
 
-      // Current behavior; see agent-docs/ui-test-bugs/cite.ui.md.
-      expect(
-        screen.getByText('Memberships', { selector: 'h4' }),
-      ).toBeInTheDocument();
       expect(child(EvaluationMembershipsStubComponent)?.evaluationId()).toBe(
         'e1',
       );
