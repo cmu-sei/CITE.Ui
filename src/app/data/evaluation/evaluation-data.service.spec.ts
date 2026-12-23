@@ -535,92 +535,112 @@ describe('EvaluationDataService', () => {
    * Interacts with: the EvaluationService endpoint of each row, the "my permissions" endpoints through the real PermissionDataService, EvaluationQuery.
    * Data: the user holds no claims at first; the reload grants ManageEvaluation on the new item 'new' and EditScoringModel on its scoring model 'sm-new'.
    */
-  it.each<{
-    method: string;
-    api: () => ApiStub<EvaluationService>;
-    run: (service: EvaluationDataService) => void;
-  }>([
-    {
-      method: 'add()',
-      api: () => ({
-        createEvaluation: vi.fn(() =>
-          of(makeEvaluation({ id: 'new', scoringModelId: 'sm-new' })),
-        ),
-      }),
-      run: (service) => service.add(makeEvaluation({ id: undefined })),
-    },
-    {
-      method: 'copy()',
-      api: () => ({
-        copyEvaluation: vi.fn(() =>
-          of(makeEvaluation({ id: 'new', scoringModelId: 'sm-new' })),
-        ),
-      }),
-      run: (service) => service.copy('x1'),
-    },
-    {
-      method: 'uploadJson()',
-      api: () => ({
-        uploadJsonFiles: vi.fn(() =>
-          of(
-            new HttpResponse({
-              status: 200,
-              body: makeEvaluation({ id: 'new', scoringModelId: 'sm-new' }),
-            }),
+  it.each(
+    (
+      [
+        {
+          method: 'add()',
+          api: () => ({
+            createEvaluation: vi.fn(() =>
+              of(makeEvaluation({ id: 'new', scoringModelId: 'sm-new' })),
+            ),
+          }),
+          run: (service) => service.add(makeEvaluation({ id: undefined })),
+        },
+        {
+          method: 'copy()',
+          api: () => ({
+            copyEvaluation: vi.fn(() =>
+              of(makeEvaluation({ id: 'new', scoringModelId: 'sm-new' })),
+            ),
+          }),
+          run: (service) => service.copy('x1'),
+        },
+        {
+          method: 'uploadJson()',
+          api: () => ({
+            uploadJsonFiles: vi.fn(() =>
+              of(
+                new HttpResponse({
+                  status: 200,
+                  body: makeEvaluation({ id: 'new', scoringModelId: 'sm-new' }),
+                }),
+              ),
+            ),
+          }),
+          run: (service) =>
+            service.uploadJson(new File(['{}'], 'x.json'), 'events', true),
+        },
+      ] as {
+        method: string;
+        api: () => ApiStub<EvaluationService>;
+        run: (service: EvaluationDataService) => void;
+      }[]
+    ).flatMap((row) => [
+      { ...row, last: 'permissions' },
+      { ...row, last: 'scoring model' },
+    ]),
+  )(
+    '$method stores the item with its permissions loaded when the $last arrives last',
+    ({ api, run, last }) => {
+      const claims = new Subject<void>();
+      const scoringModel = new Subject<ScoringModel>();
+      const { service, query } = setup({
+        api: api(),
+        claimsAfter: claims,
+        scoringModel,
+        evaluationClaims: [
+          {
+            evaluationId: 'new',
+            permissions: [EvaluationPermission.ManageEvaluation],
+          },
+        ],
+        scoringModelClaims: [
+          {
+            scoringModelId: 'sm-new',
+            permissions: [ScoringModelPermission.EditScoringModel],
+          },
+        ],
+      });
+      TestBed.inject(ScoringModelStore).set([{ id: 'sm1' }]);
+      TestBed.inject(ScoringModelStore).setActive('sm1');
+      const permissions = TestBed.inject(PermissionDataService);
+      const couldManage = recordEmissions(
+        query.selectAll().pipe(
+          filter((items) => items.some((item) => item.id === 'new')),
+          map(
+            () =>
+              permissions.canManageEvaluation('new') &&
+              permissions.canEditScoringModel('sm-new'),
           ),
         ),
-      }),
-      run: (service) =>
-        service.uploadJson(new File(['{}'], 'x.json'), 'events', true),
+      );
+      expect(permissions.canManageEvaluation('new')).toBe(false);
+
+      run(service);
+      // the edit dialog copies the scoring models when it opens, so the new one has to be there too
+      const answers = [
+        () => claims.next(),
+        () => scoringModel.next({ id: 'sm-new' }),
+      ];
+      if (last === 'permissions') {
+        answers.reverse();
+      }
+      answers[0]();
+      expect(query.hasEntity('new')).toBe(false);
+      answers[1]();
+
+      expect(couldManage[0]).toBe(true);
+      expect(query.getValue().loading).toBe(false);
+      expect(query.getEntity('new').dateCreated).toBeInstanceOf(Date);
+      const scoringModels = TestBed.inject(ScoringModelQuery);
+      expect(scoringModels.getAll().map((s) => s.id)).toEqual([
+        'sm1',
+        'sm-new',
+      ]);
+      expect(scoringModels.getActiveId()).toBe('sm1');
     },
-  ])('$method stores the item with its permissions loaded', ({ api, run }) => {
-    const claims = new Subject<void>();
-    const scoringModel = new Subject<ScoringModel>();
-    const { service, query } = setup({
-      api: api(),
-      claimsAfter: claims,
-      scoringModel,
-      evaluationClaims: [
-        {
-          evaluationId: 'new',
-          permissions: [EvaluationPermission.ManageEvaluation],
-        },
-      ],
-      scoringModelClaims: [
-        {
-          scoringModelId: 'sm-new',
-          permissions: [ScoringModelPermission.EditScoringModel],
-        },
-      ],
-    });
-    TestBed.inject(ScoringModelStore).set([{ id: 'sm1' }]);
-    TestBed.inject(ScoringModelStore).setActive('sm1');
-    const permissions = TestBed.inject(PermissionDataService);
-    const couldManage = recordEmissions(
-      query.selectAll().pipe(
-        filter((items) => items.some((item) => item.id === 'new')),
-        map(
-          () =>
-            permissions.canManageEvaluation('new') &&
-            permissions.canEditScoringModel('sm-new'),
-        ),
-      ),
-    );
-    expect(permissions.canManageEvaluation('new')).toBe(false);
-
-    run(service);
-    claims.next();
-    // the edit dialog copies the scoring models when it opens, so the new one has to be there
-    expect(query.hasEntity('new')).toBe(false);
-    scoringModel.next({ id: 'sm-new' });
-
-    expect(couldManage[0]).toBe(true);
-    expect(query.getValue().loading).toBe(false);
-    expect(query.getEntity('new').dateCreated).toBeInstanceOf(Date);
-    const scoringModels = TestBed.inject(ScoringModelQuery);
-    expect(scoringModels.getAll().map((s) => s.id)).toEqual(['sm1', 'sm-new']);
-    expect(scoringModels.getActiveId()).toBe('sm1');
-  });
+  );
 
   describe('SignalR entry points', () => {
     /**
