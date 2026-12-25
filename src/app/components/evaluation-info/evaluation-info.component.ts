@@ -29,11 +29,18 @@ import { UIDataService } from 'src/app/data/ui/ui-data.service';
 import { UserDataService } from 'src/app/data/user/user-data.service';
 import { CurrentUserQuery } from 'src/app/data/user/user.query';
 import { PermissionDataService } from 'src/app/data/permission/permission-data.service';
+import { SystemMessageService } from 'src/app/services/system-message/system-message.service';
 import { CrucibleDialogService } from '@cmusei/crucible-common';
 import { MatIconButton, MatButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { MatMenuTrigger, MatMenu, MatMenuItem } from '@angular/material/menu';
 import { RouterLink } from '@angular/router';
+
+const CLOSED_STATUSES: ItemStatus[] = [
+  ItemStatus.Complete,
+  ItemStatus.Cancelled,
+  ItemStatus.Archived,
+];
 
 @Component({
   selector: 'app-evaluation-info',
@@ -60,6 +67,7 @@ export class EvaluationInfoComponent implements OnDestroy {
   private userDataService = inject(UserDataService);
   private currentUserQuery = inject(CurrentUserQuery);
   private permissionDataService = inject(PermissionDataService);
+  private systemMessageService = inject(SystemMessageService);
 
   readonly showAdminButton = input<boolean>(undefined);
   readonly showMoveArrows = input<boolean>(undefined);
@@ -86,11 +94,11 @@ export class EvaluationInfoComponent implements OnDestroy {
   displayedMoveNumber = -1;
   currentMoveNumber = -1;
   selectedTeamId = '';
-  canAdvanceMove = false;
   basePageUrl = location.origin + '/report/';
   private unsubscribe$ = new Subject();
   loggedInUserId = '';
   evaluationShowAdvanceButton = false;
+  evaluationStatus: ItemStatus;
 
   constructor() {
     // observe the active evaluation
@@ -101,6 +109,7 @@ export class EvaluationInfoComponent implements OnDestroy {
           this.selectedEvaluationId = e.id;
           this.currentMoveNumber = e.currentMoveNumber;
           this.evaluationShowAdvanceButton = !!e.showAdvanceButton;
+          this.evaluationStatus = e.status;
         }
       });
     // observe the active move
@@ -123,9 +132,6 @@ export class EvaluationInfoComponent implements OnDestroy {
       .pipe(takeUntil(this.unsubscribe$))
       .subscribe((cu) => {
         this.loggedInUserId = cu.id;
-        this.canAdvanceMove = this.permissionDataService.canAdvanceMove(
-          this.selectedEvaluationId,
-        );
       });
     this.userDataService.setCurrentUser();
     // observe the team users to get permissions
@@ -156,8 +162,9 @@ export class EvaluationInfoComponent implements OnDestroy {
   get showAdvanceMoveButton(): boolean {
     return (
       this.evaluationShowAdvanceButton &&
-      this.canAdvanceMove &&
+      !CLOSED_STATUSES.includes(this.evaluationStatus) &&
       !!this.selectedEvaluationId &&
+      this.permissionDataService.canAdvanceMove(this.selectedEvaluationId) &&
       +this.displayedMoveNumber === +this.currentMoveNumber &&
       +this.displayedMoveNumber < +this.getMaxMoveNumber()
     );
@@ -173,6 +180,13 @@ export class EvaluationInfoComponent implements OnDestroy {
     return this.sortedMoveList().length > 0
       ? this.sortedMoveList()[this.moveList().length - 1].moveNumber
       : +this.currentMoveNumber;
+  }
+
+  // Move numbers can have gaps, so this is not always the current number plus one.
+  private getNextMoveNumber(): number | undefined {
+    return this.sortedMoveList().find(
+      (m) => +m.moveNumber > +this.currentMoveNumber,
+    )?.moveNumber;
   }
 
   getMoveStyle() {
@@ -218,6 +232,12 @@ export class EvaluationInfoComponent implements OnDestroy {
   }
 
   advanceCurrentMove() {
+    const evaluationId = this.selectedEvaluationId;
+    const fromMoveNumber = +this.currentMoveNumber;
+    const nextMoveNumber = this.getNextMoveNumber();
+    if (nextMoveNumber === undefined) {
+      return;
+    }
     this.dialogService
       .confirm({
         title: 'Advance to the next Move?',
@@ -225,9 +245,23 @@ export class EvaluationInfoComponent implements OnDestroy {
       })
       .afterClosed()
       .subscribe((confirmed) => {
-        if (confirmed) {
-          this.nextEvaluationMove.emit(+this.displayedMoveNumber + 1);
+        if (!confirmed) {
+          return;
         }
+        // someone else can change or delete the evaluation or its moves while this dialog is open
+        if (
+          this.evaluationQuery.getActiveId() !== evaluationId ||
+          !this.showAdvanceMoveButton ||
+          +this.currentMoveNumber !== fromMoveNumber ||
+          this.getNextMoveNumber() !== nextMoveNumber
+        ) {
+          this.systemMessageService.displayMessage(
+            'Move Not Advanced',
+            'The evaluation or its moves changed while you were confirming, so nothing was advanced.',
+          );
+          return;
+        }
+        this.nextEvaluationMove.emit(nextMoveNumber);
       });
   }
 
